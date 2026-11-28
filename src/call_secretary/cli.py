@@ -6,12 +6,28 @@ import io
 import json
 import os
 import sys
+from collections.abc import Awaitable
 from decimal import Decimal
 from pathlib import Path
 
 from call_secretary.audio import FatalAudioError
 from call_secretary.budget import BudgetError
 from call_secretary.config import ConfigError, Settings
+
+
+async def _run_audio[T](operation: Awaitable[T]) -> T:
+    try:
+        return await operation
+    except FatalAudioError:
+        try:
+            print(
+                json.dumps({"error": "Fatal audio cleanup failure. Supervisor restart required"}),
+                flush=True,
+            )
+        finally:
+            # The operation has finalized state. Exit before asyncio.run waits
+            # for native I/O threads or normal exit joins child processes.
+            os._exit(2)
 
 
 def parser() -> argparse.ArgumentParser:
@@ -89,14 +105,14 @@ def main(argv: list[str] | None = None) -> int:
             from call_secretary.phone import modem_audio_test
             from call_secretary.serial_pcm import VoicePorts
 
-            size = asyncio.run(modem_audio_test(VoicePorts(args.control, args.audio)))
+            size = asyncio.run(_run_audio(modem_audio_test(VoicePorts(args.control, args.audio))))
             print(json.dumps({"pcm_bytes": size, "audible_quality": "operator_check_required"}))
             return 0
         settings = Settings.load(args.profiles, args.env_file)
         if args.command == "phone-run":
             from call_secretary.phone import run_phone
 
-            asyncio.run(run_phone(settings))
+            asyncio.run(_run_audio(run_phone(settings)))
             return 0
         if args.command in {"invite", "unbind", "budget-reconcile", "backup"}:
             import re
@@ -258,7 +274,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "voice-prototype":
             from call_secretary.runtime import run_microphone
 
-            cid = asyncio.run(run_microphone(settings, args.profile))
+            cid = asyncio.run(_run_audio(run_microphone(settings, args.profile)))
             print(json.dumps({"call_id": cid, "status": "finished"}))
             return 0
         if args.command == "check-config":
@@ -347,16 +363,6 @@ def main(argv: list[str] | None = None) -> int:
     except (ConfigError, BudgetError) as exc:
         print(json.dumps({"error": str(exc)}, ensure_ascii=False))
         return 2
-    except FatalAudioError:
-        try:
-            print(
-                json.dumps({"error": "Fatal audio cleanup failure; supervisor restart required"}),
-                flush=True,
-            )
-        finally:
-            # Normal multiprocessing exit joins daemon workers indefinitely.
-            # State is finalized; let systemd observe failure and kill the cgroup.
-            os._exit(2)
     except Exception:
         print(json.dumps({"error": "Operation failed; check configuration and retained state"}))
         return 2

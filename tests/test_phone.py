@@ -889,23 +889,39 @@ def test_phone_cli_dispatches_and_hardware_gate_is_not_implicit(settings, monkey
     assert cli.main(["phone-run"]) == 0 and called == [settings]
 
 
-def test_cli_fatal_exit_bypasses_multiprocessing_join_after_runtime_finalization(
-    settings, monkeypatch, capsys
+@pytest.mark.parametrize("command", ["phone-run", "modem-audio-test", "voice-prototype"])
+def test_cli_fatal_exit_bypasses_executor_join_after_runtime_finalization(
+    settings, monkeypatch, capsys, command
 ):
+    from call_secretary import runtime
+
     monkeypatch.setattr(cli.Settings, "load", lambda *args: settings)
+    finalized = False
 
-    async def fatal(value):
-        raise FatalAudioError("private backend details")
+    async def fatal(*args):
+        nonlocal finalized
+        try:
+            raise FatalAudioError("private backend details")
+        finally:
+            finalized = True
 
-    exit_process = Mock(side_effect=SystemExit(2))
+    def hard_exit(code):
+        assert finalized
+        assert asyncio.get_running_loop().is_running()
+        raise SystemExit(code)
+
+    exit_process = Mock(side_effect=hard_exit)
     monkeypatch.setattr(phone, "run_phone", fatal)
+    monkeypatch.setattr(phone, "modem_audio_test", fatal)
+    monkeypatch.setattr(runtime, "run_microphone", fatal)
     monkeypatch.setattr(cli.os, "_exit", exit_process)
+    extra = ["--control", "at", "--audio", "pcm"] if command == "modem-audio-test" else []
     with pytest.raises(SystemExit) as result:
-        cli.main(["phone-run"])
+        cli.main([command, *extra])
     assert result.value.code == 2
     exit_process.assert_called_once_with(2)
     output = capsys.readouterr().out
-    assert "supervisor restart" in output and "private" not in output
+    assert "Supervisor restart" in output and "private" not in output
 
 
 def test_invalid_paid_policy_does_not_disable_free_error_reports_or_enrollment(

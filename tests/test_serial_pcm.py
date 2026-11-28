@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from serial import SerialTimeoutException
 from test_sim7600 import Port, snapshot
 
 from call_secretary import cli, phone, serial_pcm
@@ -28,6 +29,8 @@ class AudioPort:
 
     def write(self, data):
         self.writes.append(data)
+        if self.bad == "write_timeout":
+            raise SerialTimeoutException("private serial timeout detail")
         if self.bad == "write":
             return 0
         return len(data)
@@ -71,12 +74,21 @@ def test_exchange_is_paced_and_uses_silence_and_exact_frames():
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("failure", ["write", "read", "oversize", "backlog"])
-def test_transport_failure_surfaces_and_closes_port(failure):
+@pytest.mark.parametrize(
+    "failure, message",
+    [
+        ("write", "Incomplete SIM7600 PCM write"),
+        ("write_timeout", "SIM7600 PCM playback write timed out"),
+        ("read", "SIM7600 audio transport disconnected"),
+        ("oversize", "Invalid SIM7600 PCM read size"),
+        ("backlog", "SIM7600 PCM capture fell behind"),
+    ],
+)
+def test_transport_failure_surfaces_and_closes_port(failure, message):
     async def scenario():
         port = AudioPort(bad=failure)
         endpoint = SerialPcm(port)
-        with pytest.raises(AudioError) as error:
+        with pytest.raises(AudioError, match=message) as error:
             await asyncio.wait_for(endpoint.read(), 1)
         assert "private" not in str(error.value)
         await endpoint.close()
@@ -275,11 +287,38 @@ def test_close_does_not_write_another_frame_after_pacing_sleep(monkeypatch):
     asyncio.run(scenario())
 
 
-def test_cleanup_failure_is_fatal_and_not_reported_as_success():
+def test_pcm_port_close_failure_is_fatal_and_identifies_the_stage():
     async def scenario():
         endpoint = SerialPcm(AudioPort(bad="close"))
-        with pytest.raises(FatalAudioError, match="stop"):
+        with pytest.raises(FatalAudioError, match="close SIM7600 PCM port") as error:
             await endpoint.close()
+        assert "private" not in str(error.value)
+
+    asyncio.run(scenario())
+
+
+def test_pcm_exchange_timeout_does_not_close_a_port_still_in_use(monkeypatch):
+    async def scenario():
+        entered, release = threading.Event(), threading.Event()
+
+        class BlockedPort(AudioPort):
+            def write(self, data):
+                entered.set()
+                assert release.wait(5)
+                return len(data)
+
+        monkeypatch.setattr(serial_pcm, "STOP_TIMEOUT", 0.1)
+        port = BlockedPort()
+        endpoint = SerialPcm(port)
+        try:
+            assert await asyncio.to_thread(entered.wait, 2)
+            with pytest.raises(FatalAudioError, match="stop SIM7600 PCM exchange"):
+                await asyncio.wait_for(endpoint.close(), 3)
+            assert not port.closed
+        finally:
+            release.set()
+            await endpoint._task
+            port.close()
 
     asyncio.run(scenario())
 
