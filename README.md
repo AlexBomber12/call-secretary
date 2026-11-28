@@ -2,7 +2,7 @@
 
 Self-hosted family voice secretary for calls forwarded to dedicated mobile SIM/USB modem endpoints. It takes a message in the caller's language and sends a private Telegram summary to the selected family member.
 
-**Status: the software path is implemented, including a hardware-gated phone runtime, isolated USB audio, local fallback, health and deployment/rollback scripts. Offline tests do not certify the modem: real API/audio/Telegram acceptance, H1/H2 and installation on SERVER are still pending.**
+**Status:** H1 hardware acceptance passed on the dedicated SIM7600E-H with QMI voice control and USB PCM. Live Realtime and private Telegram acceptance, H2 forwarding and installation on SERVER are pending. [H1 results](docs/hardware-acceptance.md)
 
 After the [development install](docs/development.md), try the complete offline scenario:
 
@@ -35,7 +35,7 @@ Family mobile numbers -- busy / no answer --> SIM + USB modem
 
 A shared single-modem pilot has one active voice call across the whole family. Automatic personalized greetings on a shared SIM depend on proving that the original called/redirecting number reaches the application; a generic forwarding flag is insufficient.
 
-The target hardware is an original Waveshare SIM7600E-H 4G DONGLE. Voice service and bidirectional USB audio must be proven with the actual firmware, SIM and operator before the modem integration is accepted. The existing SMS modem remains independently managed.
+The target hardware is an original Waveshare SIM7600E-H 4G DONGLE. H1 verified voice service, bidirectional USB audio and selective QMI release on the dedicated SIM. The existing SMS modem remains independently managed.
 
 ## Documents
 
@@ -47,7 +47,7 @@ The target hardware is an original Waveshare SIM7600E-H 4G DONGLE. Voice service
 - [Telephone runtime, hardware gate, SERVER installation and rollback](docs/server-operations.md)
 - [Operator next steps (Russian)](docs/operator-next-steps.md)
 - [Voice prototype](docs/voice-prototype.md)
-- [SIM7600 control preparation and remaining H1 checks](docs/sim7600-control.md)
+- [SIM7600 call control](docs/sim7600-control.md)
 - [Telegram enrollment and delivery](docs/telegram-setup.md)
 - [Goal and specification (Russian)](docs/spec.md)
 - [Implementation plan (Russian)](docs/plan.md)

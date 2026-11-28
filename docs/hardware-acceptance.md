@@ -1,5 +1,15 @@
 # Hardware acceptance
 
+**H1 passed on 29 November 2026** for the dedicated SIM7600E-H on Vodafone, firmware `LE11B14SIM7600M22_211104`, using QMI voice control with mono 8 kHz PCM16 over USB. The accepted USB interfaces are AT 02, PCM 04 and QMI 05 on the same physical modem. The integrated two-phone bench used Call Secretary commit `effacc45e3848e9f7c2980baf2157eb8320d0d88` after full modem power loss and reconnection to the same USB port.
+
+| Final H1 check | Observed result |
+|---|---|
+| Playback after power cycle | The one-phone AT loopback completed and the operator heard the full recording. A separate one-phone QMI run on the same connection completed a 320-byte USB OUT transfer, replayed five seconds of speech and ended with the line idle and PCM off. The operator confirmed clear playback. |
+| Integrated controller with a waiting call | Call A connected and the operator heard the recording. QMI reported call B waiting (state 5) while A was active. Call Secretary closed PCM streaming, released A by its QMI call ID and observed B ringing (state 4) on two checks. The operator confirmed B stayed unanswered and continued ringing. |
+| Cleanup | After the operator ended B, the line returned to idle, PCM registration was confirmed at 0 and the test process exited successfully. |
+
+Before the power cycle, both AT and QMI tests received PCM but stalled on the first outgoing USB transfer. Opening AT early or late did not change the result. Playback recovered after the power cycle. The underlying cause of the earlier USB OUT stall remains unknown. H2, the live Realtime and private Telegram test, and service deployment remain pending.
+
 ## H1 bench results, 23 November 2026
 
 The dedicated SIM7600E-H (`LE11B14SIM7600M22_211104`) registered on the intended SIM. The test used the verified USB AT interface `02` and PCM interface `04` at 8 kHz. The isolated test environment included the control fixes from [PR #24](https://github.com/AlexBomber12/call-secretary/pull/24) and [PR #25](https://github.com/AlexBomber12/call-secretary/pull/25).
@@ -12,19 +22,17 @@ The dedicated SIM7600E-H (`LE11B14SIM7600M22_211104`) registered on the intended
 | USB reconnect | After physical removal the old AT channel closed. After plugging the modem into the same port, both USB interfaces returned and the SIM registered again. A fresh invocation of `modem-audio-test` recorded and replayed a phrase that the operator heard. |
 | Second incoming and indexed release | The second handset received busy on a two-phone attempt. The first handset stayed connected after Call Secretary lost its active snapshot. A later trace kept showing the active call and did not show a waiting row. The network call-waiting query did not finish, so provisioning is unknown. Selective release with `AT+CHLD=1x` remains unverified on this firmware and SIM. |
 
-**H1 remains open.** Verify that the network presents a waiting voice call on the dedicated line and that indexed release disconnects the owned active call while the waiting call remains unanswered. H2, live Realtime and Telegram delivery also remain open.
+At this stage the second incoming call and safe selective release were still pending.
 
 ## QMI bench follow-up, 28 November 2026
 
 The operator enabled call waiting on the dedicated SIM. The network returned voice enabled. With A active and B waiting, AT+CHLD=13 ended A and the modem connected B automatically. When A disconnected from the handset in a control run, B kept ringing.
 
-QMI Get All Call Info, Answer Call and End Call worked on the dedicated modem. End Call for A disconnected A and left B unanswered, which the operator confirmed. The result repeated while USB PCM captured and replayed an intelligible phrase on A. The bench PCM process reached its shutdown timeout. A separate check confirmed an idle line and PCM registration already at zero. H1 still requires a clean run of the integrated QMI and PCM controller on the hardware.
+QMI Get All Call Info, Answer Call and End Call worked on the dedicated modem. End Call for A disconnected A and left B unanswered, which the operator confirmed. The result repeated while USB PCM captured and replayed an intelligible phrase on A. The bench PCM process reached its shutdown timeout. A separate check confirmed an idle line and PCM registration already at zero.
 
 The integrated controller answered A through QMI and confirmed 8 kHz USB PCM registration. The operator heard no playback. In the one-phone retry, the host received 960 bytes before the first write and continued receiving while the write was pending. The first 320-byte USB OUT transfer had no successful completion and was unlinked during cleanup. No USB protocol errors or capture drops were recorded. QMI released the call. The trace locates the playback failure at the USB transfer and leaves its cause open.
 
-The [SIMCom USB Audio Application Note V3.00, section 2.2](https://momoiot.co.kr/wp-content/uploads/2022/04/SIM7100_SIM7500_SIM7600_SIM7800-Series_USB-AUDIO_Application-Note_V3.00.pdf) uses the AT `VOICE CALL: BEGIN` indication before PCM registration on an incoming call. The integrated QMI path uses the QMI conversation state. The earlier successful loopback opened AT after QMI confirmed the active call, while the integrated controller opens AT before the call. The next comparison should use the same current executable and USB port for both runs, measure whether the AT indication appears, and vary only the timing of the AT open. Record the first successful USB OUT completion and audible playback separately.
-
-**H1 remains open.** Require audible playback and clean shutdown through the integrated QMI/PCM path, then confirm selective release with a waiting call.
+The SIMCom note uses the AT `VOICE CALL: BEGIN` indication before PCM registration on an incoming call. The integrated QMI path uses the QMI conversation state. In the controlled comparison, the AT indication was observed before PCM enable with the port opened early. The first USB OUT stalled in both the early and late runs. [SIMCom USB Audio Application Note V3.00, section 2.2](https://momoiot.co.kr/wp-content/uploads/2022/04/SIM7100_SIM7500_SIM7600_SIM7800-Series_USB-AUDIO_Application-Note_V3.00.pdf)
 
 ## Test procedure
 

@@ -1,6 +1,6 @@
 # Telephone runtime and SERVER operations
 
-The software path is implemented and tested offline. **H1/H2 and deployment on the real SERVER are not accepted.** Nothing in this change installs services, opens a device, contacts Telegram or spends API credit automatically.
+H1 passed on SERVER for the dedicated SIM7600E-H with QMI and USB PCM. Live Realtime, private Telegram delivery, H2 and installation under the service account are pending. [Hardware acceptance](hardware-acceptance.md)
 
 ## The seven formerly missing scenarios
 
@@ -9,9 +9,9 @@ The software path is implemented and tested offline. **H1/H2 and deployment on t
 | US-O10 | Immutable release staging, systemd phone/worker units, private directories, explicit activation, consistent backup and release rollback | Target package install, USB permissions, reboot/update/rollback acceptance |
 | US-O11 | Content-free modem/audio/voice/Telegram observations with timestamps, stale detection and queues grouped by state in `status` | Observe real device/network failures; idle is not an API connectivity probe |
 | US-O12 | Spawned, independently killable capture/playback workers; bounded IPC; timeout/cancellation kills and reaps hung native work; systemd kills the entire cgroup on stop | Native PortAudio/device stress and reconnect checks. The real OS-process kill path is tested without audio hardware |
-| US-H09 | SIM7600 Serial PCM at 8 kHz or explicit PortAudio devices at an H1-verified rate, streaming conversion to/from Realtime 24 kHz, interruptible output | Verify actual USB interfaces, rate, simultaneous streams, latency and sound quality |
+| US-H09 | SIM7600 Serial PCM at 8 kHz, or explicit PortAudio devices, with streaming conversion to/from Realtime 24 kHz and interruptible output | Measure live Realtime latency, sound quality and interruption on the accepted USB PCM path |
 | US-H10 | `phone-run`: SIM7600 opener, call polling/ownership, Realtime/controller, private history and durable summary/outbox workers | A forwarded call on the actual Vodafone SIM; shared-line original-called metadata remains unproven |
-| US-H11 | Fixed Italian local prompt via espeak-ng, prepared in memory before modem use; API/key/rate/budget failure uses the prompt and hangup | Listen to prompt on the phone and verify network-side disconnection |
+| US-H11 | Fixed Italian local prompt via espeak-ng, prepared in memory before modem use. The bench confirmed the audible prompt and disconnection | Verify fallback and disconnection with the installed configuration |
 | US-H12 | Remote hangup/replacement watcher, cancellation, ownership recheck before hangup, partial-text persistence, retained unknown budget, modem reopen with backoff and SIGTERM cleanup | USB loss/return, caller hangup, network outage and process restart on real equipment |
 
 ## Configuration gate
@@ -29,13 +29,13 @@ MODEM_PCM_DEVICE=/dev/serial/by-path/REPLACE_WITH_VERIFIED_PCM_PATH
 MODEM_AUDIO_RATE=8000
 ```
 
-### Optional QMI voice control
+### QMI voice control on the accepted modem
 
-On Ubuntu, install the distribution packages python3-gi and gir1.2-qmi-1.0 for the optional mode. Leave the API and modem settings in the private configuration. After H1 for the combined stack, set MODEM_VOICE_TRANSPORT=qmi with the accepted MODEM_CONTROL_DEVICE and MODEM_PCM_DEVICE. The default is at. QMI mode uses system Python for libqmi, while the main process retains its pinned dependencies.
+For the accepted SIM7600E-H, set `MODEM_VOICE_TRANSPORT=qmi` explicitly in the private configuration alongside the accepted AT and PCM paths. The software default is `at`. QMI mode uses system Python with the Ubuntu packages `python3-gi` and `gir1.2-qmi-1.0`. The main process retains its pinned dependencies.
 
 The QMI character device must be readable and writable by the call-secretary account. Match only interface 05 of the same physical SIM7600, using the verified USB identity and the uninstalled udev template. Set ID_MM_DEVICE_IGNORE=1 on the dedicated modem's USB device. Call Secretary discovers the matching QMI device from the verified AT and PCM ports. A dynamically reassigned cdc-wdm number cannot select the SMS modem.
 
-QMI supplies call state and ends the owned call by ID. A second call observed during the conversation rings without being automatically answered, even after it changes from waiting to incoming. AT on this path provides only PCM setup and cleanup. The first integrated hardware run must verify selective release and PCM shutdown before enabling the phone service.
+QMI supplies call state and ends the owned call by ID. H1 confirmed that the waiting caller kept ringing after release and that PCM shut down once the line returned to idle. AT on this path provides PCM setup and cleanup. Check permissions under the service account before activation. The H1 bench ran with elevated device access. [Hardware acceptance](hardware-acceptance.md)
 
 Serial PCM uses mono signed PCM16 at 8 kHz over the dedicated SIM7600. The AT and PCM paths must identify interfaces on the same physical modem. The application checks the model and opens the interfaces exclusively. In a legacy PortAudio configuration, leave `MODEM_PCM_DEVICE` empty and use the exact device name in `MODEM_AUDIO_DEVICE`, optionally overridden by `MODEM_AUDIO_INPUT` and `MODEM_AUDIO_OUTPUT`. Record the accepted mono PCM16 rate in H1.
 
@@ -61,7 +61,7 @@ The converter uses Python 3.12 `audioop.ratecv` state across frames and resets o
 
 `espeak-ng --stdout -v it` renders only a fixed phrase: “Mi dispiace, al momento non posso prendere un messaggio. Riprovi più tardi.” Its WAV/PCM stays in memory, is validated/bounded and is prepared before opening the modem. No conversation text is passed to a local speech executable. Core dumps are disabled in the units; audio workers do not receive credentials as arguments. They use byte packets, not unpickled external events.
 
-The ten-minute timer includes audio opening, answering, API connection and dialogue. The caller/replacement watcher remains active during the local phrase. Cleanup/hangup adds bounded control/worker latency; measure the actual network-side cutoff during H1. A crash/power loss cannot guarantee an immediate physical hangup: after restart, an already active unowned call is refused until it ends, rather than adopted or globally disconnected. Summary recovery retains its partial text and unknown bill.
+The ten-minute timer includes audio opening, answering, API connection and dialogue. The caller/replacement watcher remains active during the local phrase. Cleanup and hangup add bounded control and worker latency. Measure the actual network-side cutoff during live Realtime acceptance. After a crash or power loss, the restarted service refuses an already active unowned call until it ends. Summary recovery retains its partial text and unknown bill.
 
 ## Reports and Telegram delivery
 
