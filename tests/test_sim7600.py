@@ -551,6 +551,43 @@ def test_second_incoming_keeps_active_owner_and_requires_indexed_hangup(caller_w
 
 
 @pytest.mark.parametrize(
+    "remaining, confirmed",
+    [
+        (snapshot(5, identity=3), True),
+        (snapshot(5, identity=2), False),
+        (b"+CLCC: 3,1,5,1,0\r\n", False),
+    ],
+)
+def test_indexed_release_can_leave_a_different_voice_call_waiting(remaining, confirmed):
+    port = Port(
+        [
+            [b"OK\r\n"],
+            [snapshot(identity=2), b"OK\r\n"],
+            [snapshot(identity=2), b"OK\r\n"],
+            [b"OK\r\n"],
+            [snapshot(0, identity=2), b"OK\r\n"],
+            [snapshot(0, identity=2), snapshot(5, identity=3), b"OK\r\n"],
+            [b"OK\r\n"],
+            [remaining, b"OK\r\n"],
+        ]
+    )
+    control = CallControl(ATChannel(port))
+    token = control.poll().token
+    control.answer(token)
+    assert control.poll().token == token
+
+    if confirmed:
+        assert control.hangup(token) is None
+    else:
+        with pytest.raises(ModemError, match="Not a supported incoming voice call"):
+            control.hangup(token)
+
+    assert port.writes.count(b"ATA\r") == 1
+    assert port.writes.count(b"AT+CHLD=12\r") == 1
+    assert b"AT+CHUP\r" not in port.writes
+
+
+@pytest.mark.parametrize(
     "owned_id, peer",
     [
         (12, snapshot(5, identity=3)),
