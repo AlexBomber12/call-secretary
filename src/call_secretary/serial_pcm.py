@@ -21,6 +21,7 @@ MODEM_RATE = 8000
 MODEM_FRAME_BYTES = 320
 FRAME_SECONDS = 0.02
 QUEUE_FRAMES = 3
+STOP_TIMEOUT = 1
 
 
 def probe_usb(device: str) -> str:
@@ -123,7 +124,11 @@ class SerialPcm:
             if len(result) > read_size:
                 raise AudioError("Invalid SIM7600 PCM read size")
             return result
-        except OSError:
+        except OSError as exc:
+            from serial import SerialTimeoutException
+
+            if isinstance(exc, SerialTimeoutException):
+                raise AudioError("SIM7600 PCM playback write timed out") from None
             raise AudioError("SIM7600 audio transport disconnected") from None
 
     async def _run(self) -> None:
@@ -204,11 +209,15 @@ class SerialPcm:
     async def _close(self) -> None:
         self._stop.set()
         try:
-            with suppress(AudioError):
-                await asyncio.wait_for(asyncio.shield(self._task), 1)
-            await asyncio.wait_for(asyncio.to_thread(self._port.close), 1)
-        except (OSError, TimeoutError):
-            raise FatalAudioError("Cannot safely stop SIM7600 audio") from None
+            try:
+                with suppress(AudioError):
+                    await asyncio.wait_for(asyncio.shield(self._task), STOP_TIMEOUT)
+            except TimeoutError:
+                raise FatalAudioError("Cannot safely stop SIM7600 PCM exchange") from None
+            try:
+                await asyncio.wait_for(asyncio.to_thread(self._port.close), STOP_TIMEOUT)
+            except (OSError, TimeoutError):
+                raise FatalAudioError("Cannot close SIM7600 PCM port") from None
         finally:
             self._playback.clear()
             self._capture.clear()

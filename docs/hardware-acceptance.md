@@ -20,6 +20,12 @@ The operator enabled call waiting on the dedicated SIM. The network returned voi
 
 QMI Get All Call Info, Answer Call and End Call worked on the dedicated modem. End Call for A disconnected A and left B unanswered, which the operator confirmed. The result repeated while USB PCM captured and replayed an intelligible phrase on A. The bench PCM process reached its shutdown timeout. A separate check confirmed an idle line and PCM registration already at zero. H1 still requires a clean run of the integrated QMI and PCM controller on the hardware.
 
+The integrated controller answered A through QMI and confirmed 8 kHz USB PCM registration. The operator heard no playback. In the one-phone retry, the host received 960 bytes before the first write and continued receiving while the write was pending. The first 320-byte USB OUT transfer had no successful completion and was unlinked during cleanup. No USB protocol errors or capture drops were recorded. QMI released the call. The trace locates the playback failure at the USB transfer and leaves its cause open.
+
+The [SIMCom USB Audio Application Note V3.00, section 2.2](https://momoiot.co.kr/wp-content/uploads/2022/04/SIM7100_SIM7500_SIM7600_SIM7800-Series_USB-AUDIO_Application-Note_V3.00.pdf) uses the AT `VOICE CALL: BEGIN` indication before PCM registration on an incoming call. The integrated QMI path uses the QMI conversation state. The earlier successful loopback opened AT after QMI confirmed the active call, while the integrated controller opens AT before the call. The next comparison should use the same current executable and USB port for both runs, measure whether the AT indication appears, and vary only the timing of the AT open. Record the first successful USB OUT completion and audible playback separately.
+
+**H1 remains open.** Require audible playback and clean shutdown through the integrated QMI/PCM path, then confirm selective release with a waiting call.
+
 ## Test procedure
 
 `call-secretary modem-inspect` lists serial devices without opening any port. Only after identifying the dedicated new modem, use `modem-inspect --device /dev/serial/by-id/…` to issue bounded read-only queries. Linux requires `fuser` (psmisc) and an unclaimed, stable device path. Never select the existing SMS modem.
