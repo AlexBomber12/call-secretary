@@ -29,6 +29,14 @@ MODEM_PCM_DEVICE=/dev/serial/by-path/REPLACE_WITH_VERIFIED_PCM_PATH
 MODEM_AUDIO_RATE=8000
 ```
 
+### Optional QMI voice control
+
+On Ubuntu, install the distribution packages python3-gi and gir1.2-qmi-1.0 for the optional mode. Leave the API and modem settings in the private configuration. After H1 for the combined stack, set MODEM_VOICE_TRANSPORT=qmi with the accepted MODEM_CONTROL_DEVICE and MODEM_PCM_DEVICE. The default is at. QMI mode uses system Python for libqmi, while the main process retains its pinned dependencies.
+
+The QMI character device must be readable and writable by the call-secretary account. Match only interface 05 of the same physical SIM7600, using the verified USB identity and the uninstalled udev template. Set ID_MM_DEVICE_IGNORE=1 on the dedicated modem's USB device. Call Secretary discovers the matching QMI device from the verified AT and PCM ports. A dynamically reassigned cdc-wdm number cannot select the SMS modem.
+
+QMI supplies call state and ends the owned call by ID. A second call observed during the conversation rings without being automatically answered, even after it changes from waiting to incoming. AT on this path provides only PCM setup and cleanup. The first integrated hardware run must verify selective release and PCM shutdown before enabling the phone service.
+
 Serial PCM uses mono signed PCM16 at 8 kHz over the dedicated SIM7600. The AT and PCM paths must identify interfaces on the same physical modem. The application checks the model and opens the interfaces exclusively. In a legacy PortAudio configuration, leave `MODEM_PCM_DEVICE` empty and use the exact device name in `MODEM_AUDIO_DEVICE`, optionally overridden by `MODEM_AUDIO_INPUT` and `MODEM_AUDIO_OUTPUT`. Record the accepted mono PCM16 rate in H1.
 
 After the modem confirms the owned call is active, the Serial PCM driver checks the 8 kHz mode and starts PCM registration. Afterward it disables PCM only on an idle modem. Leave shared-line automatic routes absent until H2 verifies original called numbers. The assistant asks who the call is for when ingress is ambiguous.

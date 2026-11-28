@@ -14,6 +14,12 @@ The dedicated SIM7600E-H (`LE11B14SIM7600M22_211104`) registered on the intended
 
 **H1 remains open.** Verify that the network presents a waiting voice call on the dedicated line and that indexed release disconnects the owned active call while the waiting call remains unanswered. H2, live Realtime and Telegram delivery also remain open.
 
+## QMI bench follow-up, 28 November 2026
+
+The operator enabled call waiting on the dedicated SIM. The network returned voice enabled. With A active and B waiting, AT+CHLD=13 ended A and the modem connected B automatically. When A disconnected from the handset in a control run, B kept ringing.
+
+QMI Get All Call Info, Answer Call and End Call worked on the dedicated modem. End Call for A disconnected A and left B unanswered, which the operator confirmed. The result repeated while USB PCM captured and replayed an intelligible phrase on A. The bench PCM process reached its shutdown timeout. A separate check confirmed an idle line and PCM registration already at zero. H1 still requires a clean run of the integrated QMI and PCM controller on the hardware.
+
 ## Test procedure
 
 `call-secretary modem-inspect` lists serial devices without opening any port. Only after identifying the dedicated new modem, use `modem-inspect --device /dev/serial/by-id/…` to issue bounded read-only queries. Linux requires `fuser` (psmisc) and an unclaimed, stable device path. Never select the existing SMS modem.

@@ -60,6 +60,13 @@ class CurrentCall:
     number: str | None = field(repr=False)
 
 
+class VoiceCalls(Protocol):
+    def snapshot(self) -> list[CurrentCall]: ...
+    def answer(self, identity: int) -> None: ...
+    def end(self, identity: int) -> None: ...
+    def close(self) -> None: ...
+
+
 def parse_call(line: str) -> CurrentCall:
     try:
         if not line.startswith("+CLCC:"):
@@ -202,18 +209,21 @@ class ObservedCall:
 
 
 class CallControl:
-    def __init__(self, channel: ATChannel):
-        self.channel = channel
+    def __init__(self, channel: ATChannel, *, voice: VoiceCalls | None = None):
+        self.channel, self._voice = channel, voice
         self._current: ObservedCall | None = None
         self._owned = False
         self._other_call = False
+        self._waiting_ids: set[int] = set()
+        self._pcm_registered = False
         with channel._lock:
             if channel._claimed:
                 raise ModemError("A controller already owns this modem channel")
             channel._claimed = True
             try:
                 # Avoid mixing automatic CLCC notifications with a requested snapshot.
-                channel.execute("AT+CLCC=0")
+                if voice is None:
+                    channel.execute("AT+CLCC=0")
             except ModemError:
                 channel.close()
                 raise
@@ -229,7 +239,10 @@ class CallControl:
     def _forget_call(self) -> None:
         self._current, self._owned, self._other_call = None, False, False
 
-    def _poll(self, *, released_index: int | None = None) -> ObservedCall | None:
+    def _snapshot(self) -> tuple[list[CurrentCall], list[str], bool]:
+        if self._voice is not None:
+            self.channel.events()  # Discard AT audio-channel indications in QMI mode.
+            return self._voice.snapshot(), [], False
         retried = False
         retries_left = 3 if self._current is None else 1
         while True:
@@ -245,16 +258,33 @@ class CallControl:
                 time.sleep(0.5)
             else:
                 break
-        calls = [parse_call(line) for line in response]
-        hints = self.channel.events()
+        return [parse_call(line) for line in response], self.channel.events(), retried
+
+    def close(self) -> None:
+        with self.channel._lock:
+            try:
+                if self._voice is not None:
+                    self._voice.close()
+            finally:
+                self.channel.close()
+
+    def _poll(self, *, released_index: int | None = None) -> ObservedCall | None:
+        calls, hints, retried = self._snapshot()
+        if self._voice is not None:
+            self._waiting_ids.intersection_update(row.identity for row in calls)
         ended_hint = any(
             line in TERMINAL or (line.startswith("VOICE CALL") and "END" in line) for line in hints
         )
         if not calls:
             self._forget_call()
+            if self._pcm_registered:
+                self._unregister_pcm()
             return None
         if len(calls) == 1:
             call = calls[0]
+            if call.identity in self._waiting_ids and call.state in {4, 5}:
+                self._forget_call()
+                return None
         else:
             active = [row for row in calls if row.state == 0]
             waiting = [
@@ -302,6 +332,10 @@ class CallControl:
                 raise ModemError("Will not adopt an existing active call")
             # Once a second call has been observed, keep using indexed release for this token.
             self._other_call |= len(calls) > 1 or ringing_hint
+            if self._voice is not None:
+                self._waiting_ids.update(
+                    row.identity for row in calls if row.identity != call.identity
+                )
         elif (
             previous is None
             or previous.identity != call.identity
@@ -328,7 +362,10 @@ class CallControl:
             current = self._check(token)
             if current.state != 4 or self._owned:
                 raise ModemError("Call is already answered")
-            self.channel.execute("ATA")
+            if self._voice is None:
+                self.channel.execute("ATA")
+            else:
+                self._voice.answer(current.identity)
             self._owned = True
 
     def enable_pcm(self, token: str) -> None:
@@ -339,6 +376,7 @@ class CallControl:
             if not any(re.fullmatch(r"\+CPCMFRM:\s*0", line) for line in formats):
                 raise ModemError("Expected SIM7600 PCM at 8 kHz")
             # Starting USB audio can take longer than regular AT commands.
+            self._pcm_registered = self._voice is not None
             self.channel.execute("AT+CPCMREG=1", timeout=8)
             deadline = time.monotonic() + 8
             for _ in range(6):
@@ -352,8 +390,16 @@ class CallControl:
                 time.sleep(min(0.2, max(0, deadline - time.monotonic())))
             raise ModemError("SIM7600 PCM activation did not confirm")
 
+    def _unregister_pcm(self) -> None:
+        self.channel.execute("AT+CPCMREG=0")
+        self._pcm_registered = False
+
     def disable_pcm(self) -> None:
         with self.channel._lock:
+            if self._voice is not None:
+                if not self._voice.snapshot():
+                    self._unregister_pcm()
+                return
             if self.poll() is not None:
                 raise ModemError("PCM stop requires an idle modem")
             self.channel.execute("AT+CPCMREG=0")
@@ -363,6 +409,18 @@ class CallControl:
             current = self._check(token)
             if current.state != 0:
                 raise ModemError("Cannot release a call before confirming it is active")
+            if self._voice is not None:
+                self._voice.end(current.identity)
+                self._forget_call()
+                for _ in range(5):
+                    calls = self._voice.snapshot()
+                    if all(row.identity != current.identity for row in calls):
+                        self._waiting_ids.update(
+                            row.identity for row in calls if row.state in {4, 5}
+                        )
+                        return None
+                    time.sleep(0.2)
+                raise ModemError("QMI did not confirm release of the owned call")
             released_index = current.identity if self._other_call else None
             command = (
                 INDEXED_RELEASE.get(released_index) if released_index is not None else "AT+CHUP"
