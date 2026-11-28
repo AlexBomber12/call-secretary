@@ -229,7 +229,7 @@ class CallControl:
     def _forget_call(self) -> None:
         self._current, self._owned, self._other_call = None, False, False
 
-    def _poll(self) -> ObservedCall | None:
+    def _poll(self, *, released_index: int | None = None) -> ObservedCall | None:
         retried = False
         retries_left = 3 if self._current is None else 1
         while True:
@@ -273,7 +273,12 @@ class CallControl:
             ):
                 raise ModemError("Cannot distinguish an active call and one waiting caller")
             call = active[0]
-        if call.direction != 1 or call.mode != 0 or call.multiparty or call.state not in {0, 4}:
+        if call.direction != 1 or call.mode != 0 or call.multiparty:
+            raise ModemError("Not a supported incoming voice call")
+        if call.state == 5 and released_index is not None and call.identity != released_index:
+            # A different voice call can stay waiting after the owned call ends.
+            return None
+        if call.state not in {0, 4}:
             raise ModemError("Not a supported incoming voice call")
         previous = self._current
         changed_caller = bool(
@@ -358,9 +363,14 @@ class CallControl:
             current = self._check(token)
             if current.state != 0:
                 raise ModemError("Cannot release a call before confirming it is active")
-            command = INDEXED_RELEASE.get(current.identity) if self._other_call else "AT+CHUP"
+            released_index = current.identity if self._other_call else None
+            command = (
+                INDEXED_RELEASE.get(released_index) if released_index is not None else "AT+CHUP"
+            )
             if command is None:
                 raise ModemError("Cannot release this call by index while another call may exist")
             self.channel.execute(command)
             self._forget_call()
+            if released_index is not None:
+                return self._poll(released_index=released_index)
             return self.poll()
