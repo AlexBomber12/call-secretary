@@ -154,8 +154,9 @@ class Control:
 
 
 @pytest.mark.parametrize("disable_failure", [False, True])
+@pytest.mark.parametrize("qmi", [False, True])
 def test_serial_audio_is_activated_after_answer_and_closed_for_local_fallback(
-    settings, monkeypatch, disable_failure
+    settings, monkeypatch, disable_failure, qmi
 ):
     control = Control()
     control.channel = Mock()
@@ -174,8 +175,15 @@ def test_serial_audio_is_activated_after_answer_and_closed_for_local_fallback(
             raise ModemError("synthetic disconnect")
 
     control.enable_pcm, control.disable_pcm = enable, disable
-    options = replace(OPTIONS, pcm=phone.VoicePorts("control", "voice"))
+    options = replace(OPTIONS, pcm=phone.VoicePorts("control", "voice"), qmi=qmi)
     endpoints = [Endpoint(), Endpoint()]
+    hangup = control.hangup
+
+    def release(token):
+        assert endpoints[1].closed is qmi
+        hangup(token)
+
+    control.hangup = release
 
     async def open_pcm(ports, channel):
         assert ports == options.pcm and channel is control.channel
@@ -755,14 +763,17 @@ def test_real_at_controller_realtime_and_workers_form_one_offline_phone_journey(
         "close_error",
         "reconnect",
         "serial",
+        "qmi",
         "not_enrolled",
         "disabled",
     ],
 )
 def test_service_sigterm_reconnect_and_safe_startup(settings, monkeypatch, mode):
     settings = accepted(settings)
-    if mode == "serial":
+    if mode in {"serial", "qmi"}:
         settings = replace(settings, env=settings.env | {"MODEM_PCM_DEVICE": "voice"})
+    if mode == "qmi":
+        settings = replace(settings, env=settings.env | {"MODEM_VOICE_TRANSPORT": "qmi"})
     if mode == "disabled":
         settings = replace(
             settings,
@@ -797,6 +808,7 @@ def test_service_sigterm_reconnect_and_safe_startup(settings, monkeypatch, mode)
         class Link:
             def __init__(self):
                 self.channel = Mock()
+                self.close = Mock()
                 if mode in {"fatal_close", "close_error"}:
                     self.channel.close.side_effect = ModemError("synthetic close failure")
                 self.polls = 0
@@ -831,6 +843,8 @@ def test_service_sigterm_reconnect_and_safe_startup(settings, monkeypatch, mode)
 
         monkeypatch.setattr(phone, "open_control", opener)
         monkeypatch.setattr(phone, "open_pcm_control", opener)
+        qmi_open = Mock(side_effect=opener)
+        monkeypatch.setattr(phone, "open_qmi_control", qmi_open)
         monkeypatch.setattr(phone, "handle_call", handle)
         if mode in {"not_enrolled", "disabled"}:
             with pytest.raises(ConfigError):
@@ -848,12 +862,17 @@ def test_service_sigterm_reconnect_and_safe_startup(settings, monkeypatch, mode)
         else:
             await asyncio.wait_for(phone.run_phone(settings), 2)
             assert len(attempts) == (2 if mode == "reconnect" else 1)
-            if mode == "serial":
+            if mode in {"serial", "qmi"}:
                 assert attempts == [phone.VoicePorts(settings.env["MODEM_CONTROL_DEVICE"], "voice")]
+            if mode == "qmi":
+                qmi_open.assert_called_once_with(attempts[0])
             with Store(settings.state_dir) as store:
                 assert snapshot(store)["modem"]["state"] == "stopped"
         removed.assert_called_once()
-        assert all(c.channel.close.call_count == 1 for c in controls)
+        if mode == "qmi":
+            assert all(c.close.call_count == 1 for c in controls)
+        else:
+            assert all(c.channel.close.call_count == 1 for c in controls)
 
     asyncio.run(scenario())
 
@@ -1011,3 +1030,58 @@ def test_usb_error_during_model_probe_stays_in_reconnect_error_class(monkeypatch
         phone.open_control("synthetic")
     assert "private" not in str(error.value)
     port.close.assert_called_once()
+
+
+@pytest.mark.parametrize("transport,pcm", [("unknown", "voice"), ("qmi", "")])
+def test_qmi_mode_requires_supported_transport_and_usb_pcm(settings, transport, pcm):
+    settings = replace(
+        accepted(settings),
+        env=accepted(settings).env | {"MODEM_VOICE_TRANSPORT": transport, "MODEM_PCM_DEVICE": pcm},
+    )
+    with pytest.raises(ConfigError, match="voice transport"):
+        phone.PhoneOptions.load(settings)
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_qmi_phone_opener_probes_pcm_modem_and_releases_qmi_on_failure(monkeypatch, failed):
+    port = Mock()
+    voice = Mock()
+    ports = Mock()
+    ports.open.return_value = port
+    monkeypatch.setattr(phone, "QmiVoice", Mock(return_value=voice))
+    probe = Mock(return_value=["SIM7600E-H" if not failed else "other"])
+    monkeypatch.setattr(phone, "at_query", probe)
+    if failed:
+        with pytest.raises(ModemError, match="not a SIM7600"):
+            phone.open_qmi_control(ports)
+        voice.close.assert_called_once_with()
+        port.close.assert_called_once_with()
+    else:
+        opened = phone.open_qmi_control(ports)
+        assert opened.channel is not None
+        port.write.assert_not_called()
+        opened.close()
+    probe.assert_called_once_with(port, "AT+CGMM")
+
+
+def test_qmi_still_releases_owned_call_if_usb_audio_cannot_close(settings, monkeypatch):
+    class BrokenClose(Endpoint):
+        async def close(self):
+            raise FatalAudioError("synthetic PCM close timeout")
+
+    async def open_pcm(ports, channel):
+        return BrokenClose()
+
+    control = Control()
+    control.channel = Mock()
+    control.enable_pcm, control.disable_pcm = Mock(), Mock()
+    options = replace(OPTIONS, pcm=phone.VoicePorts("control", "voice"), qmi=True)
+    settings = replace(settings, env=settings.env | {"OPENAI_API_KEY": ""})
+    monkeypatch.setattr(phone, "open_pcm_audio", open_pcm)
+
+    with Store(settings.state_dir, mode="live") as store:
+        with pytest.raises(FatalAudioError, match="PCM close timeout"):
+            asyncio.run(phone.handle_call(settings, store, options, control, OBSERVED, b"\0\0"))
+        assert store.db.execute("SELECT status FROM calls").fetchone()[0] == "audio_error"
+    assert control.hung == [OBSERVED.token]
+    control.disable_pcm.assert_called_once_with()

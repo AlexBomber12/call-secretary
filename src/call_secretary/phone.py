@@ -19,9 +19,10 @@ from call_secretary.fallback_audio import local_phrase
 from call_secretary.isolated_audio import AudioSpec, IsolatedAudio
 from call_secretary.locking import InstanceLock
 from call_secretary.modem import ModemError, at_query, open_serial
+from call_secretary.qmi import QmiVoice
 from call_secretary.routing import Router
 from call_secretary.serial_pcm import SerialPcm, VoicePorts, open_pcm_audio
-from call_secretary.sim7600 import ATChannel, CallControl, ObservedCall, SerialPort
+from call_secretary.sim7600 import ATChannel, CallControl, ObservedCall, SerialPort, VoiceCalls
 from call_secretary.storage import Store
 from call_secretary.summaries import destination
 from call_secretary.voice import Realtime, connect_api
@@ -33,6 +34,7 @@ class PhoneOptions:
     ingress: str
     audio: AudioSpec
     pcm: VoicePorts | None = None
+    qmi: bool = False
 
     @classmethod
     def load(cls, settings: Settings) -> PhoneOptions:
@@ -43,6 +45,9 @@ class PhoneOptions:
         audio = env.get("MODEM_AUDIO_DEVICE", "").strip()
         ingress = env.get("PHONE_INGRESS_ID", "").strip()
         pcm = env.get("MODEM_PCM_DEVICE", "").strip()
+        transport = env.get("MODEM_VOICE_TRANSPORT", "").strip() or "at"
+        if transport not in {"at", "qmi"} or (transport == "qmi" and not pcm):
+            raise ConfigError("Select at or qmi voice transport; qmi requires USB PCM")
         if not device or not ingress or not (audio or pcm):
             raise ConfigError("Set explicit accepted modem, audio path or name, and ingress")
         try:
@@ -60,6 +65,7 @@ class PhoneOptions:
                 env.get("MODEM_AUDIO_INPUT") or audio, env.get("MODEM_AUDIO_OUTPUT") or audio, rate
             ),
             VoicePorts(device, pcm) if pcm else None,
+            transport == "qmi",
         )
 
 
@@ -67,12 +73,12 @@ def open_control(device: str) -> CallControl:
     return initialize_control(open_serial(device))
 
 
-def initialize_control(port: SerialPort) -> CallControl:
+def initialize_control(port: SerialPort, *, voice: VoiceCalls | None = None) -> CallControl:
     channel = ATChannel(port)
     try:
         if not any("SIM7600" in line for line in at_query(port, "AT+CGMM")):
             raise ModemError("Selected device is not a SIM7600; no call commands sent")
-        return CallControl(channel)
+        return CallControl(channel) if voice is None else CallControl(channel, voice=voice)
     except OSError:
         with suppress(ModemError):
             channel.close()
@@ -84,6 +90,15 @@ def initialize_control(port: SerialPort) -> CallControl:
 
 def open_pcm_control(ports: VoicePorts) -> CallControl:
     return initialize_control(ports.open())
+
+
+def open_qmi_control(ports: VoicePorts) -> CallControl:
+    voice = QmiVoice(ports)
+    try:
+        return initialize_control(ports.open(), voice=voice)
+    except BaseException:
+        voice.close()
+        raise
 
 
 async def answer_confirmed(control: CallControl, token: str) -> None:
@@ -270,6 +285,12 @@ async def handle_call(
                 await endpoint.write(phrase[offset : offset + FRAME_BYTES])
             await asyncio.sleep(min(2, endpoint.latency_ms / 1000))
 
+    async def release_owned_call() -> None:
+        try:
+            await asyncio.to_thread(control.hangup, observed.token)
+        except ModemError:
+            health.update(store, "modem", "unavailable")
+
     try:
         async with asyncio.timeout(max(0, deadline - time.monotonic())):
             await race_call(converse(), watch())
@@ -287,11 +308,8 @@ async def handle_call(
     except Exception:
         status = "provider_or_audio_error"
     finally:
-        try:
-            # CallControl rechecks ownership: never hang up a replacement/foreign call.
-            await asyncio.to_thread(control.hangup, observed.token)
-        except ModemError:
-            health.update(store, "modem", "unavailable")
+        if not options.qmi:
+            await release_owned_call()
         try:
             if endpoint:
                 await endpoint.close()
@@ -300,6 +318,9 @@ async def handle_call(
             status = "audio_error"
             raise
         finally:
+            if options.qmi:
+                # Stop PCM streaming before releasing its call with the other transport.
+                await release_owned_call()
             if pcm_attempted:
                 try:
                     await asyncio.to_thread(control.disable_pcm)
@@ -351,7 +372,8 @@ async def run_phone(settings: Settings) -> None:
                     if options.pcm is None:
                         control = await asyncio.to_thread(open_control, options.device)
                     else:
-                        control = await asyncio.to_thread(open_pcm_control, options.pcm)
+                        opener = open_qmi_control if options.qmi else open_pcm_control
+                        control = await asyncio.to_thread(opener, options.pcm)
                     while not stop.is_set():
                         health.update(store, "modem", "ready")
                         observed = await asyncio.to_thread(control.poll)
@@ -395,7 +417,9 @@ async def run_phone(settings: Settings) -> None:
                 finally:
                     if control:
                         try:
-                            await asyncio.to_thread(control.channel.close)
+                            await asyncio.to_thread(
+                                control.close if options.qmi else control.channel.close
+                            )
                         except ModemError:
                             health.update(store, "modem", "unavailable")
                             if fatal_error is not None:
