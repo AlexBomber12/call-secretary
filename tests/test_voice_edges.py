@@ -170,6 +170,13 @@ def test_provider_events_text_and_audio_validation(rates):
         ),
         (done(status="incomplete", status_details={"reason": "content_filter"}), "content_filter"),
         (
+            done(
+                status="failed",
+                status_details={"error": {"code": "server_error", "message": "PRIVATE_VALUE"}},
+            ),
+            "server_error",
+        ),
+        (
             done(status="failed", status_details={"reason": "PRIVATE_VALUE"}),
             "provider_response_failed",
         ),

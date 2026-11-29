@@ -428,7 +428,13 @@ class Realtime:
                 return
             if response.get("status") not in {"completed", "cancelled"}:
                 details = response.get("status_details")
-                reason = details.get("reason") if isinstance(details, dict) else None
+                if response.get("status") == "failed" and isinstance(details, dict):
+                    provider_error = details.get("error")
+                    reason = (
+                        provider_error.get("code") if isinstance(provider_error, dict) else None
+                    )
+                else:
+                    reason = details.get("reason") if isinstance(details, dict) else None
                 raise VoiceError(
                     "Voice response failed",
                     reason=_provider_reason(reason, fallback="provider_response_failed"),
