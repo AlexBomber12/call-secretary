@@ -13,8 +13,9 @@ from call_secretary.summaries import SummaryError, SummaryWorker, fallback, rend
 from call_secretary.telegram import CapturedTelegram, DeliveryWorker, Enrollment, TelegramError
 
 
+@pytest.mark.parametrize("name", ["Alessandro Rossi", "Unità di assistenza Rossi"])
 def test_private_report_is_a_narrative_with_the_confirmed_details_and_two_number_sources(
-    tmp_path, family, rates
+    tmp_path, family, rates, name
 ):
     narrative = (
         "Звонящий просит перенести выдачу заказа на пятницу после обеда. "
@@ -28,7 +29,12 @@ def test_private_report_is_a_narrative_with_the_confirmed_details_and_two_number
             assert len(payload["utterances"]) == 3
             response = await super().generate(payload, language)
             summary = json.loads(response["text"])
-            summary.update(narrative=narrative, callback="+39000000127")
+            summary.update(
+                narrative=narrative + f" Организация: {name}.",
+                organization=name,
+                next_step=f"Перезвонить {name}.",
+                callback="+39000000127",
+            )
             return response | {"text": json.dumps(summary)}
 
     async def scenario():
@@ -53,6 +59,7 @@ def test_private_report_is_a_narrative_with_the_confirmed_details_and_two_number
             result = api.receipts[0]
             assert result["chat_id"] == "101" and call.cid in result["text"]
             assert narrative in result["text"]
+            assert name in result["text"]
             assert "Номер сети: +39000000123" in result["text"]
             assert "Контакт со слов звонящего: +39000000127" in result["text"]
             assert "Вопрос:" not in result["text"] and "Ответ:" not in result["text"]
@@ -64,6 +71,10 @@ def test_private_report_is_a_narrative_with_the_confirmed_details_and_two_number
     "fields",
     [
         {"narrative": "Il chiamante vuole spostare un appuntamento."},
+        {
+            "narrative": "Il chiamante vuole spostare un appuntamento.",
+            "organization": "Il chiamante vuole spostare un appuntamento",
+        },
         {"narrative": "Звонящий просит перенести встречу. Ha chiesto una risposta."},
         {"narrative": "Звонящий просит перенести встречу.", "uncertainties": ["Non è chiaro."]},
     ],

@@ -70,7 +70,12 @@ def validate_summary(value: Any) -> dict[str, Any]:
 
 
 def require_russian_prose(summary: dict[str, Any]) -> None:
-    # Leave identifiers, callback details and proper names in their original spelling.
+    names = [
+        re.escape(summary[field])
+        for field in ("caller_name", "organization", "callback")
+        if summary[field]
+    ]
+    identifiers = re.compile(r"(?<!\w)(?:" + "|".join(names) + r")(?!\w)", re.I) if names else None
     for text in (
         summary["narrative"],
         summary["purpose"],
@@ -78,9 +83,13 @@ def require_russian_prose(summary: dict[str, Any]) -> None:
         *summary["uncertainties"],
     ):
         for sentence in re.split(r"[.!?;]\s+", text or ""):
-            letters = re.findall(r"[^\W\d_]", sentence)
-            russian = sum(letter in "Ёё" or "А" <= letter <= "я" for letter in letters)
-            if 2 * russian < len(letters):
+            # A name inside Russian prose keeps its original spelling. An entirely
+            # foreign sentence cannot pass just by repeating an identifier.
+            if identifiers and re.search(r"[А-Яа-яЁё]", sentence):
+                sentence = identifiers.sub("", sentence)
+            if 2 * len(re.findall(r"[А-Яа-яЁё]", sentence)) < len(
+                re.findall(r"[^\W\d_]", sentence)
+            ):
                 raise SummaryError("Generated report prose is not in Russian")
 
 
