@@ -62,7 +62,9 @@ def test_summary_waits_for_recipient_destination_instead_of_losing_delivery(tmp_
             assert row["state"] == "waiting_destination"
             assert store.claim_job("outbox") is None
             saved = json.loads(store.db.execute("SELECT content FROM summaries").fetchone()[0])
-            assert "без перевода" in saved["report"]
+            assert "Резюме на русском недоступно" in saved["report"]
+            assert "Please call tomorrow." not in saved["report"]
+            assert store.transcript(cid)[0]["text"] == "Please call tomorrow."
             assert not await SummaryWorker(store, family).process_one()
 
     asyncio.run(scenario())

@@ -752,7 +752,11 @@ def test_real_at_controller_realtime_and_workers_form_one_offline_phone_journey(
             api = CapturedTelegram()
             await DeliveryWorker(store, family, api).process_one()
             assert len(api.receipts) == 1 and api.receipts[0]["chat_id"] == "102"
-            assert "Richiamami domani" in api.receipts[0]["text"] and cid in api.receipts[0]["text"]
+            assert "Распознанный текст сохранён локально" in api.receipts[0]["text"]
+            assert (
+                "Richiamami domani" not in api.receipts[0]["text"]
+                and cid in api.receipts[0]["text"]
+            )
             assert store.db.execute("SELECT closed FROM budget_reservations").fetchone()[0] == 1
 
     asyncio.run(scenario())

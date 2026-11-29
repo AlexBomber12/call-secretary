@@ -9,6 +9,7 @@ import pytest
 from test_voice import Endpoint, Hooks, Socket
 
 from call_secretary.config import ConfigError
+from call_secretary.routing import REPORT_RECIPIENT_CONFLICT
 from call_secretary.voice import Realtime, ToolReply, VoiceError, connect_api
 
 
@@ -164,10 +165,6 @@ def test_provider_events_text_and_audio_validation(rates):
         ({"type": "error", "error": {"code": "rate_limit_exceeded"}}, "rate_limit_exceeded"),
         ({"type": "error", "error": {"code": "PRIVATE_VALUE"}}, "provider_request_rejected"),
         ({"type": "error", "error": {"code": []}}, "provider_request_rejected"),
-        (
-            done(status="incomplete", status_details={"reason": "max_output_tokens"}),
-            "max_output_tokens",
-        ),
         (done(status="incomplete", status_details={"reason": "content_filter"}), "content_filter"),
         (
             done(
@@ -190,6 +187,64 @@ def test_voice_errors_expose_only_allowlisted_diagnostics(rates, event, reason):
             await voice.handle(event)
         assert error.value.reason == reason
         assert "PRIVATE_VALUE" not in str(error.value)
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("queued", [False, True])
+def test_output_token_limit_keeps_the_call_open_and_ignores_partial_tools(rates, queued):
+    async def scenario():
+        socket, hooks = Socket(), Hooks()
+        voice = Realtime(socket, Endpoint(), hooks, rates, "p", [], "v")
+        await voice.request_response()
+        turn = {"type": "input_audio_buffer.committed", "item_id": "next-turn"}
+        if queued:
+            await voice.handle(turn)
+        await voice.handle(
+            done(
+                status="incomplete",
+                status_details={"reason": "max_output_tokens"},
+                output=[{"type": "function_call", "name": "finish_call", "arguments": "{"}],
+            )
+        )
+        assert voice.pending == queued and len(hooks.usages) == 1
+        assert voice.usage_complete == (not queued)
+        assert not voice.finish_event.is_set()
+        if not queued:
+            await voice.handle(turn)
+        assert voice.pending and voice.responses == 2
+        assert [event["type"] for event in socket.sent] == ["response.create", "response.create"]
+
+    asyncio.run(scenario())
+
+
+def test_token_limit_cannot_discard_an_explicit_recipient_dispute(rates):
+    class Dispute(Hooks):
+        async def tool(self, name, args):
+            assert name == REPORT_RECIPIENT_CONFLICT and args == {}
+            self.held = True
+            return ToolReply("{}")
+
+        async def usage(self, rid, usage):
+            assert self.held
+            await super().usage(rid, usage)
+
+    async def scenario():
+        socket, hooks = Socket(), Dispute()
+        voice = Realtime(socket, Endpoint(), hooks, rates, "p", [], "v")
+        await voice.request_response()
+        await voice.handle(
+            done(
+                status="incomplete",
+                status_details={"reason": "max_output_tokens"},
+                output=[
+                    {"type": "function_call", "name": REPORT_RECIPIENT_CONFLICT, "arguments": "{"},
+                ],
+            )
+        )
+        await voice._finish_task
+        assert voice.finish_event.is_set() and voice.usage_complete
+        assert [event["type"] for event in socket.sent] == ["response.create"]
 
     asyncio.run(scenario())
 

@@ -10,7 +10,7 @@ After the [development install](docs/development.md), try the complete offline s
 call-secretary --profiles config/family.example.yaml simulate --recipient member_b --show-report
 ```
 
-This makes no network requests: it uses a scripted transcript, an explicitly labelled original-text fallback and captured Telegram deliveries in a separate simulation database. It does not demonstrate live speech recognition or translation.
+This makes no network requests. It uses a scripted transcript, a Russian notice when a summary is unavailable, and captured Telegram deliveries in a separate simulation database. Live speech recognition and translation require a separate test.
 
 ```text
 Family mobile numbers -- busy / no answer --> SIM + USB modem
@@ -28,7 +28,7 @@ Family mobile numbers -- busy / no answer --> SIM + USB modem
 - Answer forwarded calls, ask who is calling and what to pass on.
 - Select a family profile by a validated ingress route or ask who the caller wants. Customize the Italian greeting, owner name and Telegram recipient per profile. Caller ID alone cannot identify the family member being called.
 - Detect the caller's language; validate Italian, Russian and English first.
-- Send caller ID when available, self-reported name, purpose, urgency and callback details only to the selected recipient. Russian is the default report language and can be customized per profile.
+- Send caller ID when available, self-reported name, purpose, urgency and callback details only to the selected recipient. All new reports are in Russian.
 - Keep text and summaries without automatic expiry; do not persist call audio. Limit a call to 10 minutes.
 - Share a EUR 50 monthly voice/API budget across the family; persist usage and reserve budget before opening a paid session.
 - Recover from application/network restarts and retry pending notifications.

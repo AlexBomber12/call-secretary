@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -68,6 +69,21 @@ def validate_summary(value: Any) -> dict[str, Any]:
     return clean | {"urgency": value["urgency"], "uncertainties": uncertainty}
 
 
+def require_russian_prose(summary: dict[str, Any]) -> None:
+    # Leave identifiers, callback details and proper names in their original spelling.
+    for text in (
+        summary["narrative"],
+        summary["purpose"],
+        summary["next_step"],
+        *summary["uncertainties"],
+    ):
+        for sentence in re.split(r"[.!?;]\s+", text or ""):
+            letters = re.findall(r"[^\W\d_]", sentence)
+            russian = sum(letter in "Ёё" or "А" <= letter <= "я" for letter in letters)
+            if 2 * russian < len(letters):
+                raise SummaryError("Generated report prose is not in Russian")
+
+
 def fallback(transcript: list[dict[str, Any]]) -> dict[str, Any]:
     quoted = " ".join(r["text"] for r in transcript if r["role"] == "caller")
     return {
@@ -80,74 +96,30 @@ def fallback(transcript: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 LABELS = {
-    "ru": {
-        "recipient": "Звонок для",
-        "time": "Время",
-        "network": "Номер сети",
-        "unknown": "Неизвестно",
-        "original": "Резюме недоступно. Ниже исходные слова звонящего без перевода.",
-        "selected": "Адресат выбран со слов звонящего.",
-        "truncated": "В отчёте только часть текста. Полный распознанный текст сохранён локально.",
-        "uncertain": "Осталось уточнить",
-        "callback": "Контакт со слов звонящего",
-        "no_message": "Сообщение не оставлено.",
-        "urgent": "Звонящий указал, что дело срочное.",
-        "callback_only": "Звонящий оставил контакт для ответа.",
-        "partial": "Часть речи не распознана. Текст сообщения недоступен.",
-        "error": "Сбой голосовой связи. Сообщение не сохранилось.",
-        "budget": "Лимит расходов. Сообщение не сохранилось.",
-        "status": "Статус",
-        "connection": "сбой связи",
-    },
-    "it": {
-        "recipient": "Chiamata per",
-        "time": "Ora",
-        "network": "Numero di rete",
-        "unknown": "Sconosciuto",
-        "original": "Riepilogo non disponibile. Seguono le parole del chiamante, senza traduzione.",
-        "selected": "Destinatario indicato dal chiamante.",
-        "truncated": "Nel rapporto solo parte del testo. La trascrizione è conservata localmente.",
-        "uncertain": "Da chiarire",
-        "callback": "Contatto fornito dal chiamante",
-        "no_message": "Nessun messaggio lasciato.",
-        "urgent": "Il chiamante ha indicato che è urgente.",
-        "callback_only": "Il chiamante ha lasciato un contatto.",
-        "partial": "Trascrizione incompleta. Il testo del messaggio non è disponibile.",
-        "error": "Problema audio o di connessione. Il messaggio non è stato salvato.",
-        "budget": "Limite di spesa. Il messaggio non è stato salvato.",
-        "status": "Stato",
-        "connection": "problema di connessione",
-    },
-    "en": {
-        "recipient": "Call for",
-        "time": "Time",
-        "network": "Network caller ID",
-        "unknown": "Unknown",
-        "original": "Summary unavailable. The caller's original words appear below, untranslated.",
-        "selected": "Recipient selected by caller.",
-        "truncated": "Report includes only part of the text. The transcript is saved locally.",
-        "uncertain": "Still to clarify",
-        "callback": "Contact provided by the caller",
-        "no_message": "No message was left.",
-        "urgent": "The caller described the matter as urgent.",
-        "callback_only": "The caller left contact details.",
-        "partial": "The transcript is incomplete. The message text is unavailable.",
-        "error": "Voice or audio failure. No message was saved.",
-        "budget": "Spending limit reached. No message was saved.",
-        "status": "Status",
-        "connection": "connection issue",
-    },
+    "recipient": "Звонок для",
+    "time": "Время",
+    "network": "Номер сети",
+    "unknown": "Неизвестно",
+    "original": "Резюме на русском недоступно. Распознанный текст сохранён локально.",
+    "selected": "Адресат выбран со слов звонящего.",
+    "truncated": "В отчёте только часть текста. Полный распознанный текст сохранён локально.",
+    "uncertain": "Осталось уточнить",
+    "callback": "Контакт со слов звонящего",
+    "no_message": "Сообщение не оставлено.",
+    "urgent": "Звонящий указал, что дело срочное.",
+    "callback_only": "Звонящий оставил контакт для ответа.",
+    "partial": "Часть речи не распознана. Текст сообщения недоступен.",
+    "error": "Сбой голосовой связи. Сообщение не сохранилось.",
+    "budget": "Лимит расходов. Сообщение не сохранилось.",
+    "status": "Статус",
+    "connection": "сбой связи",
 }
 
-LEGACY_PROSE = {
-    "ru": ("Представился как {}.", "Указал организацию {}.", "Ожидает следующий шаг: {}."),
-    "it": ("Si è presentato come {}.", "Ha indicato l'organizzazione {}.", "Si aspetta: {}."),
-    "en": (
-        "They gave their name as {}.",
-        "They named {} as their organization.",
-        "They expect: {}.",
-    ),
-}
+LEGACY_PROSE = (
+    "Представился как {}.",
+    "Указал организацию {}.",
+    "Ожидает следующий шаг: {}.",
+)
 EMPTY_MESSAGE_LABELS = {
     "ended_text_incomplete": "partial",
     "caller_hangup_text_incomplete": "partial",
@@ -173,16 +145,16 @@ def clip_text(value: str, limit: int) -> str:
     return encoded[: (limit - 1) * 2].decode("utf-16-le", errors="ignore") + "…"
 
 
-def report_message(summary: dict[str, Any], status: str, lang: str) -> str:
-    labels = LABELS[lang]
+def report_message(summary: dict[str, Any], status: str) -> str:
+    labels = LABELS
     if "summary_unavailable_original_text" in summary["uncertainties"]:
-        return labels["original"] + "\n" + str(summary["purpose"] or "")
+        return labels["original"]
     if summary.get("narrative"):
         return clip_text(str(summary["narrative"]), 2000)
     parts = [
         template.format(clip_text(str(summary[key]), 260).rstrip("."))
         for key, template in zip(
-            ("caller_name", "organization", "next_step"), LEGACY_PROSE[lang], strict=True
+            ("caller_name", "organization", "next_step"), LEGACY_PROSE, strict=True
         )
         if summary[key]
     ]
@@ -200,70 +172,46 @@ def report_message(summary: dict[str, Any], status: str, lang: str) -> str:
 def render(
     call: dict[str, Any], profile: Profile | None, summary: dict[str, Any], timezone: str
 ) -> str:
-    lang = profile.report_language if profile else "ru"
-    labels = LABELS[lang]
+    labels = LABELS
     lines = [
         f"{labels['recipient']}: {profile.owner_name if profile else labels['unknown']}",
         f"{labels['time']}: {call_timestamp(call, timezone)}",
         f"{labels['network']}: {call['caller_number'] or labels['unknown']}",
         "",
-        report_message(summary, call["status"], lang),
+        report_message(summary, call["status"]),
     ]
     if summary["callback"]:
         lines.append(f"{labels['callback']}: {clip_text(str(summary['callback']), 240)}")
-    if "transcript_truncated" in summary["uncertainties"]:
+    if (
+        "transcript_truncated" in summary["uncertainties"]
+        and "summary_unavailable_original_text" not in summary["uncertainties"]
+    ):
         lines.append(labels["truncated"])
     if call["route_source"] == "caller_selected":
         lines.append(labels["selected"])
     uncertainty = ". ".join(
-        x
+        x.rstrip(".")
         for x in summary["uncertainties"]
         if x not in {"summary_unavailable_original_text", "transcript_truncated"}
     )
     if uncertainty:
         lines.append(f"{labels['uncertain']}: {clip_text(uncertainty, 480)}")
     states = {
-        "ru": {
-            "caller_hangup": "завершён звонящим",
-            "caller_hangup_text_incomplete": "завершён звонящим, часть текста не распознана",
-            "ended": "завершён",
-            "interrupted": "прерван",
-            "duration_limit": "лимит времени",
-            "recipient_timeout": "адресат не определён",
-            RECIPIENT_DISPUTED: "адресат оспорен",
-            "silence_timeout": "длительная тишина",
-            "budget_refused": "лимит расходов",
-            "ended_text_incomplete": "часть текста не распознана",
-            "provider_or_audio_error": "сбой голосовой связи",
-            "audio_error": "сбой звука",
-            "unassigned": "адресат не определён",
-        },
-        "it": {
-            "caller_hangup": "terminata dal chiamante",
-            "caller_hangup_text_incomplete": "terminata dal chiamante, trascrizione incompleta",
-            "ended": "conclusa",
-            "interrupted": "interrotta",
-            "duration_limit": "limite di durata",
-            "recipient_timeout": "destinatario non identificato",
-            RECIPIENT_DISPUTED: "destinatario contestato",
-            "silence_timeout": "silenzio",
-            "budget_refused": "limite di spesa",
-            "ended_text_incomplete": "trascrizione incompleta",
-        },
-        "en": {
-            "caller_hangup": "ended by caller",
-            "caller_hangup_text_incomplete": "ended by caller, incomplete transcript",
-            "ended": "completed",
-            "interrupted": "interrupted",
-            "duration_limit": "duration limit",
-            "recipient_timeout": "recipient unresolved",
-            RECIPIENT_DISPUTED: "recipient disputed",
-            "silence_timeout": "silence",
-            "budget_refused": "spending limit",
-            "ended_text_incomplete": "incomplete transcript",
-        },
+        "caller_hangup": "завершён звонящим",
+        "caller_hangup_text_incomplete": "завершён звонящим, часть текста не распознана",
+        "ended": "завершён",
+        "interrupted": "прерван",
+        "duration_limit": "лимит времени",
+        "recipient_timeout": "адресат не определён",
+        RECIPIENT_DISPUTED: "адресат оспорен",
+        "silence_timeout": "длительная тишина",
+        "budget_refused": "лимит расходов",
+        "ended_text_incomplete": "часть текста не распознана",
+        "provider_or_audio_error": "сбой голосовой связи",
+        "audio_error": "сбой звука",
+        "unassigned": "адресат не определён",
     }
-    status = states[lang].get(call["status"], labels["connection"])
+    status = states.get(call["status"], labels["connection"])
     body = clip_text("\n".join(lines), 3850)
     return body + f"\n{labels['status']}: {status}\nID: {call['id']}"
 
@@ -281,7 +229,12 @@ class OpenAISummary:
         for name in ("httpx", "httpcore"):
             logging.getLogger(name).setLevel(logging.WARNING)
         instructions = (
-            "Write a cohesive recap in the recipient's language " + language + " in narrative. "
+            "Напиши связное резюме на русском языке, даже если разговор шёл на другом языке. "
+            "Пиши по-русски все свободные текстовые поля, включая пункты «Осталось уточнить». "
+            "Имена, бренды и контактные данные передавай в подтверждённом написании. "
+            "Включай только неопределённости, которые мешают понять просьбу, ответить или "
+            "выполнить действие. Дату без года передай как сказано, например «12 марта». "
+            "Не отмечай отсутствие года, если из разговора не следует реальная неоднозначность. "
             "Include what the caller wanted, the expected action, confirmed dates and other "
             "important details, corrections, urgency, and uncertainties. "
             "Describe useful clarification naturally in prose, up to 2000 characters. "
@@ -430,7 +383,7 @@ class SummaryWorker:
                     can_generate = False
                 if can_generate:
                     try:
-                        response = await self.provider.generate(payload, profile.report_language)
+                        response = await self.provider.generate(payload, "ru")
                         response["tariff"] = self.rates.summary_tariff(response["usage"])
                         if len(json.dumps(response)) > 24000:
                             raise SummaryError("Summary checkpoint exceeds size limit")
@@ -470,6 +423,7 @@ class SummaryWorker:
                                 ).fetchone()
                             )
                     generated = validate_summary(json.loads(response["text"]))
+                    require_russian_prose(generated)
                     if any(generated[field] for field in FACT_FIELDS):
                         result = generated
                 except (

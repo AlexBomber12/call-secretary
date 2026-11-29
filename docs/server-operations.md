@@ -65,7 +65,7 @@ The ten-minute timer includes audio opening, answering, API connection and dialo
 
 ## Reports and Telegram delivery
 
-The report contains the caller's request, material clarifications and expected action in the recipient's language. It uses continuous prose and identifies both the network caller ID and any callback contact provided by the caller. Silence, incomplete recognition, and an unavailable summary have distinct messages. Recognized words displayed after a summary failure remain in their original language.
+The report contains the caller's request, material clarifications and expected action in Russian. It uses continuous prose and identifies both the network caller ID and any callback contact provided by the caller. Silence, incomplete recognition, and an unavailable summary have distinct Russian messages. After a summary failure, the recognized words remain in the local database.
 
 Reports keep their chat and call ID across retries. The worker retries transient Telegram startup failures and respects the delay in a 429 response. An active webhook or permanent authentication failure stops the worker and leaves the queue intact. A lost success response can produce a duplicate with the same call ID. [Telegram Bot API](https://core.telegram.org/bots/api)
 
