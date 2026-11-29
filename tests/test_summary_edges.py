@@ -77,12 +77,13 @@ def test_summary_http_contract_is_bounded_private_and_structured(monkeypatch, st
             assert "reasoning" not in payload and "prompt_cache_options" not in payload
         assert payload["text"]["format"]["strict"] is True
         assert "narrative" in payload["text"]["format"]["schema"]["required"]
-        assert (
-            "Never format the recap as a list of questions and answers"
-            in (payload["input"][0]["content"])
-        )
-        assert "резюме на русском языке" in payload["input"][0]["content"]
-        assert "Не отмечай отсутствие года" in payload["input"][0]["content"]
+        instructions = payload["input"][0]["content"]
+        assert "резюме на русском языке" in instructions
+        assert "Одно простое сообщение передай одним предложением" in instructions
+        assert "Передавай последнее подтверждённое значение" in instructions
+        assert "24-часовом формате" in instructions
+        assert "Не отмечай отсутствие года" in instructions
+        assert "Пиши связным текстом без списка вопросов и ответов" in instructions
         return httpx.Response(
             200,
             json={
