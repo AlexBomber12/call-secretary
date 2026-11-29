@@ -122,6 +122,20 @@ def test_model_tariffs_follow_the_selected_supported_models(live_env):
     assert alternate.summary_reservation() > default.summary_reservation()
 
 
+def test_terra_summary_reservation_and_accounting_use_terra_prices(live_env):
+    rates = RateCard.load(
+        live_env | {"SUMMARY_MODEL": "gpt-6.1-terra", "USD_TO_EUR_UPPER_BOUND": "1.5"}
+    )
+    assert rates.summary_reservation() == Decimal("0.08076")
+    assert rates.summary_tariff({"input_tokens": 1000, "output_tokens": 200}) == {
+        "model": "gpt-6.1-terra",
+        "input_usd_per_million": "1.00",
+        "output_usd_per_million": "5.00",
+        "usd_to_eur_upper_bound": "1.5",
+        "eur": "0.0030",
+    }
+
+
 @pytest.mark.parametrize(
     "config,today",
     [

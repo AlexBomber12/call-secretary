@@ -14,7 +14,13 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from call_secretary.budget import DEFAULT_SUMMARY_MODEL, BudgetError, Ledger, RateCard
+from call_secretary.budget import (
+    DEFAULT_SUMMARY_MODEL,
+    TERRA_SUMMARY_MODEL,
+    BudgetError,
+    Ledger,
+    RateCard,
+)
 from call_secretary.config import ConfigError, Family, Profile, chat_id
 from call_secretary.http_io import json_body
 from call_secretary.storage import RECIPIENT_DISPUTED, Store
@@ -255,7 +261,7 @@ class OpenAISummary:
             "Use null for missing fields and unknown when urgency is unclear."
         )
         model_options = {}
-        if self.model == "gpt-6-luna":
+        if self.model in {DEFAULT_SUMMARY_MODEL, TERRA_SUMMARY_MODEL}:
             model_options = {
                 "reasoning": {"effort": "none"},
                 "prompt_cache_options": {"mode": "explicit"},

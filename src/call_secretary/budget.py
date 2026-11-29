@@ -20,6 +20,7 @@ MICRO = Decimal(1_000_000)
 T = TypeVar("T")
 DEFAULT_TRANSCRIPTION_MODEL = "gpt-transcribe"
 DEFAULT_SUMMARY_MODEL = "gpt-6-luna"
+TERRA_SUMMARY_MODEL = "gpt-6.1-terra"
 TRANSCRIPTION_ALLOWANCE = Decimal("0.05")
 # Global standard tariffs checked 2026-11-23. Cached input discounts are ignored.
 TRANSCRIPTION_TARIFFS = {
@@ -28,6 +29,8 @@ TRANSCRIPTION_TARIFFS = {
 }
 SUMMARY_TARIFFS = {
     "gpt-6-luna": (Decimal("0.10"), Decimal("0.50")),
+    # Global standard rate reviewed 2026-11-29, per million text tokens.
+    TERRA_SUMMARY_MODEL: (Decimal("1.00"), Decimal("5.00")),
     "gpt-4.1-mini": (Decimal("0.40"), Decimal("1.60")),
 }
 RETIREMENT_DATES = {
