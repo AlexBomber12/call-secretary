@@ -64,6 +64,9 @@ def test_interview_instructions_ask_for_action_clarification_and_confirmation(fa
         family.profiles[0] if state == "selected" else None, disputed=state == "disputed"
     )
     assert "una domanda alla volta" in prompt
+    assert "una frase breve per turno" in prompt
+    assert "non chiedere recapiti" in prompt
+    assert "Di mattina o di pomeriggio?" in prompt
     assert "quale azione si aspetta" in prompt
     assert "scadenza" in prompt
     assert "chiedi conferma senza indovinare" in prompt
