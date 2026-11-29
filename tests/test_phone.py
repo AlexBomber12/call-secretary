@@ -235,7 +235,7 @@ def test_serial_audio_is_activated_after_answer_and_closed_for_local_fallback(
     ],
 )
 def test_call_lifecycle_limits_fallback_hangup_usb_and_billing(
-    settings, tmp_path, monkeypatch, outcome, expected
+    settings, tmp_path, monkeypatch, caplog, outcome, expected
 ):
     control, endpoint, connects = Control(), Endpoint(), []
     if outcome == "hangup_late":
@@ -299,7 +299,9 @@ def test_call_lifecycle_limits_fallback_hangup_usb_and_billing(
             if outcome in {"hangup", "hangup_late", "replacement", "usb", "deadline"}:
                 await asyncio.Event().wait()
             if outcome == "api":
-                raise OSError("API unavailable")
+                from call_secretary.voice import VoiceError
+
+                raise VoiceError("private provider message", reason="provider_request_rejected")
             await asyncio.sleep(0.01)
             if outcome == "closing":
                 assert self.closing
@@ -324,6 +326,11 @@ def test_call_lifecycle_limits_fallback_hangup_usb_and_billing(
             assert store.counts()["summary_pending"] == 1
             if outcome in {"key", "budget", "connect", "api"}:
                 assert b"".join(endpoint.output) == b"\0" * 1920 and endpoint.interrupted
+            if outcome == "api":
+                assert "provider_request_rejected" in caplog.text
+                assert "private provider message" not in caplog.text
+            if outcome == "connect":
+                assert "OSError" in caplog.text
             if outcome in {"key", "budget", "audio", "answer_unconfirmed", "answer_lost"}:
                 assert connects == []
             if outcome in {"hangup", "replacement", "usb"}:

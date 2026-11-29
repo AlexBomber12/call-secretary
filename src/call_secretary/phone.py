@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import signal
 import time
 from collections.abc import Awaitable, Callable, Coroutine
@@ -25,7 +26,9 @@ from call_secretary.serial_pcm import SerialPcm, VoicePorts, open_pcm_audio
 from call_secretary.sim7600 import ATChannel, CallControl, ObservedCall, SerialPort, VoiceCalls
 from call_secretary.storage import Store
 from call_secretary.summaries import destination
-from call_secretary.voice import Realtime, connect_api
+from call_secretary.voice import Realtime, VoiceError, connect_api
+
+LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -272,6 +275,11 @@ async def handle_call(
             if caller_left:
                 return
             status = "budget_refused" if isinstance(exc, BudgetError) else "provider_or_audio_error"
+            LOGGER.warning(
+                "Voice fallback stage=%s reason=%s",
+                "dialogue" if voice is not None else "startup",
+                exc.reason if isinstance(exc, VoiceError) else type(exc).__name__,
+            )
             health.update(store, "voice", "unavailable")
             # The watcher remains active while the local prompt plays.
             if attempted:
