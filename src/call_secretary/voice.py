@@ -22,7 +22,24 @@ TRANSCRIPTION_FAILED = "conversation.item.input_audio_transcription.failed"
 
 
 class VoiceError(RuntimeError):
-    pass
+    def __init__(self, message: str, *, reason: str = "voice_protocol_error") -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
+def _provider_reason(value: Any, *, fallback: str) -> str:
+    # Never publish arbitrary provider strings, including IDs or error messages.
+    if isinstance(value, str) and value in {
+        "content_filter",
+        "conversation_already_has_active_response",
+        "invalid_value",
+        "max_output_tokens",
+        "rate_limit_exceeded",
+        "response_cancel_not_active",
+        "server_error",
+    }:
+        return value
+    return fallback
 
 
 class Socket(Protocol):
@@ -279,7 +296,11 @@ class Realtime:
                 and error.get("event_id") == self._cancel_event_id
             ):
                 return
-            raise VoiceError("Voice provider rejected a request")
+            code = error.get("code") if isinstance(error, dict) else None
+            raise VoiceError(
+                "Voice provider rejected a request",
+                reason=_provider_reason(code, fallback="provider_request_rejected"),
+            )
         if kind == "response.created":
             self.active_response_id = str(event["response"]["id"])
             if self._interrupt_before_created:
@@ -392,7 +413,10 @@ class Realtime:
                             holds[index] = await self._call_tool(item)
                 usage = response.get("usage")
                 if not isinstance(usage, dict):
-                    raise VoiceError("Provider usage is unavailable; reservation remains held")
+                    raise VoiceError(
+                        "Provider usage is unavailable; reservation remains held",
+                        reason="provider_usage_missing",
+                    )
                 await self.hooks.usage(rid, usage)
             except BaseException:
                 # A response without a durable debit can have unknown provider costs.
@@ -403,7 +427,18 @@ class Realtime:
             if self.disconnected:
                 return
             if response.get("status") not in {"completed", "cancelled"}:
-                raise VoiceError("Voice response failed")
+                details = response.get("status_details")
+                if response.get("status") == "failed" and isinstance(details, dict):
+                    provider_error = details.get("error")
+                    reason = (
+                        provider_error.get("code") if isinstance(provider_error, dict) else None
+                    )
+                else:
+                    reason = details.get("reason") if isinstance(details, dict) else None
+                raise VoiceError(
+                    "Voice response failed",
+                    reason=_provider_reason(reason, fallback="provider_response_failed"),
+                )
             if response.get("status") == "cancelled" or rid in self.discarded_responses:
                 if response.get("status") == "completed":
                     for item in output:

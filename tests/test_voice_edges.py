@@ -159,6 +159,42 @@ def test_provider_events_text_and_audio_validation(rates):
 
 
 @pytest.mark.parametrize(
+    "event,reason",
+    [
+        ({"type": "error", "error": {"code": "rate_limit_exceeded"}}, "rate_limit_exceeded"),
+        ({"type": "error", "error": {"code": "PRIVATE_VALUE"}}, "provider_request_rejected"),
+        ({"type": "error", "error": {"code": []}}, "provider_request_rejected"),
+        (
+            done(status="incomplete", status_details={"reason": "max_output_tokens"}),
+            "max_output_tokens",
+        ),
+        (done(status="incomplete", status_details={"reason": "content_filter"}), "content_filter"),
+        (
+            done(
+                status="failed",
+                status_details={"error": {"code": "server_error", "message": "PRIVATE_VALUE"}},
+            ),
+            "server_error",
+        ),
+        (
+            done(status="failed", status_details={"reason": "PRIVATE_VALUE"}),
+            "provider_response_failed",
+        ),
+        (done(status="failed", usage=None), "provider_usage_missing"),
+    ],
+)
+def test_voice_errors_expose_only_allowlisted_diagnostics(rates, event, reason):
+    async def scenario():
+        voice = Realtime(Socket(), Endpoint(), Hooks(), rates, "p", [], "v")
+        with pytest.raises(VoiceError) as error:
+            await voice.handle(event)
+        assert error.value.reason == reason
+        assert "PRIVATE_VALUE" not in str(error.value)
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
     "changes,message",
     [
         ({"usage": None}, "unavailable"),

@@ -114,4 +114,6 @@ sudo -u call-secretary /opt/call-secretary/current/venv/bin/call-secretary \
 
 `health` is a last-observed snapshot, not a live probe: unknown means never observed, stale means older than 30 seconds or a clock jump, idle means no active operation, ready/active describe a recent operation, unavailable records a failure. Telegram success/failure refreshes its observation. Queue counts distinguish waiting_destination/blocked/leased/pending/complete; blocked items are not silently reassigned. No tokens, device paths, names or transcript content appear in these health entries.
 
+When a live phone call switches to the local fallback, the journal records the stage and a short diagnostic category. Provider messages, call contents and recipient details stay out of the journal.
+
 The units use a dedicated account, 0700 state, 0077 umask, no core dumps, restricted writable paths, restart limits and `KillMode=control-group`. [systemd service lifecycle documentation](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html). Service restart does not reset USB or modify other services. Run reboot, update/rollback, permissions and failure acceptance on SERVER only after the modem arrives.

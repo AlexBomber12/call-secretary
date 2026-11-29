@@ -68,6 +68,9 @@ def test_interview_instructions_ask_for_action_clarification_and_confirmation(fa
     assert "scadenza" in prompt
     assert "chiedi conferma senza indovinare" in prompt
     assert "eventuali correzioni" in prompt
+    assert "tono caldo e naturale" in prompt
+    assert "breve risata" in prompt
+    assert "richieste serie o urgenti" in prompt
 
 
 def test_disabled_profile_cannot_be_selected():
