@@ -56,7 +56,11 @@ def test_report_preserves_uncertainty_instead_of_claiming_a_fact(family):
 
 @pytest.mark.parametrize(
     "status,model",
-    [("completed", "gpt-6-luna"), ("incomplete", "gpt-4.1-mini")],
+    [
+        ("completed", "gpt-6-luna"),
+        ("completed", "gpt-6.1-terra"),
+        ("incomplete", "gpt-4.1-mini"),
+    ],
 )
 def test_summary_http_contract_is_bounded_private_and_structured(monkeypatch, status, model):
     original = httpx.AsyncClient
@@ -66,7 +70,7 @@ def test_summary_http_contract_is_bounded_private_and_structured(monkeypatch, st
         payload = json.loads(request.content)
         assert payload["store"] is False and payload["max_output_tokens"] == 768
         assert payload["model"] == model
-        if model == "gpt-6-luna":
+        if model in {"gpt-6-luna", "gpt-6.1-terra"}:
             assert payload["reasoning"] == {"effort": "none"}
             assert payload["prompt_cache_options"] == {"mode": "explicit"}
         else:
