@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import re
 import secrets
 import sqlite3
 import time
@@ -92,22 +93,37 @@ class Enrollment:
     def __init__(self, store: Store, family: Family):
         self.store, self.family = store, family
 
-    def invite(self, profile_id: str, *, ttl_seconds: int = 3600, now: float | None = None) -> str:
-        self.family.profile(profile_id)
+    def invite(
+        self,
+        profile_id: str,
+        *,
+        ttl_seconds: int = 3600,
+        now: float | None = None,
+        require_approval: bool = False,
+    ) -> str:
+        profile = self.family.profile(profile_id)
         if not 60 <= ttl_seconds <= 86400:
             raise ConfigError("Invitation lifetime must be 60..86400 seconds")
         token = "v1_" + secrets.token_urlsafe(24)
         digest = hashlib.sha256(token.encode()).hexdigest()
+        expires = (time.time() if now is None else now) + ttl_seconds
         with self.store.transaction() as db:
-            if db.execute("SELECT 1 FROM bindings WHERE profile_id=?", (profile_id,)).fetchone():
+            if (
+                profile.telegram_chat_id
+                or db.execute("SELECT 1 FROM bindings WHERE profile_id=?", (profile_id,)).fetchone()
+            ):
                 raise ConfigError(
                     "Profile is already bound; explicitly unbind it before reassignment"
                 )
-            db.execute(
-                "INSERT INTO invitations VALUES(?,?,?) ON CONFLICT(profile_id) DO UPDATE "
-                "SET token_hash=excluded.token_hash,expires=excluded.expires",
-                (profile_id, digest, (time.time() if now is None else now) + ttl_seconds),
-            )
+            self._delete_invitations(db, profile_id)
+            if require_approval:
+                db.execute(
+                    "INSERT INTO telegram_enrollment_requests(profile_id,token_hash,expires) "
+                    "VALUES(?,?,?)",
+                    (profile_id, digest, expires),
+                )
+            else:
+                db.execute("INSERT INTO invitations VALUES(?,?,?)", (profile_id, digest, expires))
         return token
 
     def claim(self, token: str, destination: str, *, now: float | None = None) -> bool:
@@ -132,14 +148,86 @@ class Enrollment:
                 "SELECT 1 FROM bindings WHERE profile_id=? OR chat_id=?", (pid, target)
             ).fetchone():
                 return False
-            db.execute("INSERT INTO bindings VALUES(?,?,1)", (pid, target))
-            db.execute("DELETE FROM invitations WHERE profile_id=?", (pid,))
-            db.execute(
-                "UPDATE outbox SET chat_id=?,state='pending',not_before=0 "
-                "WHERE profile_id=? AND state='waiting_destination' AND (chat_id='' OR chat_id=?)",
-                (target, pid, target),
-            )
+            self._bind(db, pid, target)
         return True
+
+    @staticmethod
+    def _delete_invitations(db: sqlite3.Connection, pid: str) -> None:
+        db.execute("DELETE FROM invitations WHERE profile_id=?", (pid,))
+        db.execute("DELETE FROM telegram_enrollment_requests WHERE profile_id=?", (pid,))
+
+    @classmethod
+    def _bind(cls, db: sqlite3.Connection, pid: str, target: str) -> None:
+        db.execute("INSERT INTO bindings VALUES(?,?,1)", (pid, target))
+        cls._delete_invitations(db, pid)
+        db.execute(
+            "UPDATE outbox SET chat_id=?,state='pending',not_before=0 "
+            "WHERE profile_id=? AND state='waiting_destination' AND (chat_id='' OR chat_id=?)",
+            (target, pid, target),
+        )
+
+    def _approval_available(self, db: sqlite3.Connection, pid: str, target: str) -> bool:
+        try:
+            profile = self.family.profile(pid)
+        except ConfigError:
+            self._delete_invitations(db, pid)
+            return False
+        return (
+            profile.telegram_chat_id is None
+            and not db.execute(
+                "SELECT 1 FROM bindings WHERE profile_id=? OR chat_id=?", (pid, target)
+            ).fetchone()
+        )
+
+    def request_approval(
+        self, token: str, destination: str, *, now: float | None = None
+    ) -> str | None:
+        target = chat_id(destination, "invitation chat")
+        if target is None or not 10 <= len(token) <= 64:
+            return None
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        timestamp = time.time() if now is None else now
+        with self.store.transaction() as db:
+            db.execute("DELETE FROM telegram_enrollment_requests WHERE expires<?", (timestamp,))
+            invite = db.execute(
+                "SELECT profile_id,chat_id FROM telegram_enrollment_requests WHERE token_hash=?",
+                (digest,),
+            ).fetchone()
+            if invite is None or not self._approval_available(db, invite["profile_id"], target):
+                return None
+            pid = invite["profile_id"]
+            if (
+                invite["chat_id"] not in {None, target}
+                or db.execute(
+                    "SELECT 1 FROM telegram_enrollment_requests WHERE chat_id=? AND profile_id!=?",
+                    (target, pid),
+                ).fetchone()
+            ):
+                return None
+            code = secrets.token_urlsafe(16)
+            db.execute(
+                "UPDATE telegram_enrollment_requests SET chat_id=?,approval_hash=? "
+                "WHERE profile_id=?",
+                (target, hashlib.sha256(code.encode()).hexdigest(), pid),
+            )
+            return code
+
+    def approve(self, code: str, *, now: float | None = None) -> str | None:
+        if not 10 <= len(code) <= 64:
+            return None
+        digest = hashlib.sha256(code.encode()).hexdigest()
+        timestamp = time.time() if now is None else now
+        with self.store.transaction() as db:
+            row = db.execute(
+                "SELECT profile_id,chat_id FROM telegram_enrollment_requests "
+                "WHERE approval_hash=? AND expires>=?",
+                (digest, timestamp),
+            ).fetchone()
+            if row is None or not self._approval_available(db, row["profile_id"], row["chat_id"]):
+                return None
+            target: str = row["chat_id"]
+            self._bind(db, row["profile_id"], target)
+            return target
 
     def unbind(self, profile_id: str) -> None:
         if self.family.profile(profile_id).telegram_chat_id:
@@ -153,7 +241,7 @@ class Enrollment:
                 (profile_id,),
             )
             db.execute("DELETE FROM bindings WHERE profile_id=?", (profile_id,))
-            db.execute("DELETE FROM invitations WHERE profile_id=?", (profile_id,))
+            self._delete_invitations(db, profile_id)
             db.execute(
                 "UPDATE outbox SET state='blocked',lease_token=NULL,lease_until=0 "
                 "WHERE profile_id=? AND state!='complete'",
@@ -275,8 +363,94 @@ class DeliveryWorker:
 
 
 class BotPoller:
-    def __init__(self, store: Store, family: Family, api: TelegramAPI):
+    def __init__(
+        self, store: Store, family: Family, api: TelegramAPI, *, owner_chat: str | None = None
+    ):
         self.store, self.family, self.api = store, family, api
+        self.owner_chat = chat_id(owner_chat, "Enrollment owner chat")
+
+    async def _reply(self, target: str, text: str) -> None:
+        try:
+            await self.api.request("sendMessage", {"chat_id": target, "text": text})
+        except TelegramError:
+            pass  # Enrollment is durable even if the acknowledgement was lost.
+
+    async def _start(self, target: str, token: str) -> None:
+        enrollment = Enrollment(self.store, self.family)
+        if self.owner_chat is None:
+            reply = (
+                "Collegamento attivato. Riceverai qui i messaggi destinati a te."
+                if token and enrollment.claim(token, target)
+                else "Apri un invito personale valido del proprietario."
+            )
+        elif token:
+            code = enrollment.request_approval(token, target)
+            reply = (
+                f"Перешли владельцу эту команду в вашем личном чате: /approve {code}"
+                if code
+                else "Эта ссылка недоступна. Попроси владельца отправить новую."
+            )
+        else:
+            with self.store.transaction() as db:
+                bound = db.execute("SELECT 1 FROM bindings WHERE chat_id=?", (target,)).fetchone()
+            if bound:
+                reply = "Личный Telegram уже подключён."
+            elif target == self.owner_chat:
+                reply = "Чтобы подключить члена семьи, открой список профилей командой /profiles."
+            else:
+                reply = "Попроси владельца прислать личную ссылку для подключения."
+        await self._reply(target, reply)
+
+    async def _owner_command(self, target: str, command: str, argument: str) -> None:
+        enrollment = Enrollment(self.store, self.family)
+        if command == "/profiles":
+            with self.store.transaction() as db:
+                connected = {row[0] for row in db.execute("SELECT profile_id FROM bindings")}
+            items = [
+                f"{p.owner_name} ({p.id}) — {'подключён' if p.id in connected else 'свободен'}"
+                for p in self.family.profiles
+            ]
+            await self._reply(target, "\n".join(items) + "\nПриглашение: /invite ID_профиля")
+        elif command == "/invite":
+            if not argument:
+                await self._reply(target, "Выбери профиль в /profiles и введи /invite ID_профиля.")
+                return
+            try:
+                bot = await self.api.request("getMe", {})
+            except TelegramError:
+                await self._reply(target, "Telegram временно недоступен. Повтори /invite позже.")
+                return
+            username = bot.get("username") if isinstance(bot, dict) else None
+            if not isinstance(username, str) or not re.fullmatch(r"[A-Za-z0-9_]{5,32}", username):
+                await self._reply(target, "Telegram не подтвердил имя бота.")
+                return
+            try:
+                token = enrollment.invite(argument, require_approval=True)
+            except ConfigError:
+                await self._reply(target, "Выбери свободный профиль в /profiles.")
+                return
+            await self._reply(
+                target, f"https://t.me/{username}?start={token}\nСсылка действует час."
+            )
+        elif command == "/approve":
+            approved = enrollment.approve(argument)
+            if approved is None:
+                await self._reply(
+                    target, "Вставь команду /approve с действующим кодом от члена семьи."
+                )
+                return
+            await self._reply(target, "Личный Telegram подтверждён.")
+            await self._reply(approved, "Подключено. Здесь будут твои резюме звонков.")
+
+    async def _private_message(self, target: str, text: str) -> None:
+        parts = text.split(maxsplit=1)
+        if not parts:
+            return
+        command, argument = parts[0], parts[1].strip() if len(parts) == 2 else ""
+        if command == "/start":
+            await self._start(target, argument)
+        elif target == self.owner_chat:
+            await self._owner_command(target, command, argument)
 
     async def poll_once(self) -> None:
         with self.store.transaction() as db:
@@ -305,24 +479,11 @@ class BotPoller:
                 chat.get("type") == "private"
                 and type(chat.get("id")) is int
                 and chat["id"] > 0
+                and type(author.get("id")) is int
                 and author.get("id") == chat["id"]
             )
-            if private and isinstance(text, str) and text.split(maxsplit=1)[0:1] == ["/start"]:
-                parts = text.split(maxsplit=1)
-                claimed = len(parts) == 2 and Enrollment(self.store, self.family).claim(
-                    parts[1], str(chat["id"])
-                )
-                reply = (
-                    "Collegamento attivato. Riceverai qui i messaggi destinati a te."
-                    if claimed
-                    else "Apri un invito personale valido del proprietario."
-                )
-                try:
-                    await self.api.request(
-                        "sendMessage", {"chat_id": str(chat["id"]), "text": reply}
-                    )
-                except TelegramError:
-                    pass  # Binding is durable even if this acknowledgement cannot be delivered.
+            if private and isinstance(text, str):
+                await self._private_message(str(chat["id"]), text)
             offset = uid + 1
             with self.store.transaction() as db:
                 db.execute(
@@ -339,7 +500,9 @@ async def run_workers(
     summary_worker: Any,
     *,
     operator_chat: str | None = None,
+    owner_chat: str | None = None,
 ) -> None:
+    poller = BotPoller(store, family, api, owner_chat=owner_chat)
     backoff = 2
     while True:
         try:
@@ -358,7 +521,6 @@ async def run_workers(
     Enrollment(store, family).import_explicit_destinations()
     health.update(store, "telegram", "ready")
     delivery = DeliveryWorker(store, family, api, operator_chat=operator_chat)
-    poller = BotPoller(store, family, api)
 
     async def summaries() -> None:
         while True:
