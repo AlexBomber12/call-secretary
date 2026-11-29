@@ -401,16 +401,30 @@ class Realtime:
             if self.active_response_id == rid:
                 self.active_response_id = None
             output = response.get("output", [])
+            status = response.get("status")
+            details = response.get("status_details")
+            hit_token_limit = (
+                status == "incomplete"
+                and isinstance(details, dict)
+                and details.get("reason") == "max_output_tokens"
+            )
             try:
                 holds: dict[int, ToolReply] = {}
-                if response.get("status") == "completed" and rid not in self.discarded_responses:
+                if (
+                    status == "completed" or hit_token_limit
+                ) and rid not in self.discarded_responses:
                     # Record the delivery hold before billing or a finish tool can end the call.
                     for index, item in enumerate(output):
                         if (
                             item.get("type") == "function_call"
                             and item.get("name") == REPORT_RECIPIENT_CONFLICT
                         ):
-                            holds[index] = await self._call_tool(item)
+                            if hit_token_limit:
+                                # The tool name is enough to withhold delivery. Its
+                                # arguments may have been cut off by the token limit.
+                                holds[index] = await self.hooks.tool(REPORT_RECIPIENT_CONFLICT, {})
+                            else:
+                                holds[index] = await self._call_tool(item)
                 usage = response.get("usage")
                 if not isinstance(usage, dict):
                     raise VoiceError(
@@ -426,9 +440,15 @@ class Realtime:
             await self.hooks.activity()
             if self.disconnected:
                 return
-            if response.get("status") not in {"completed", "cancelled"}:
-                details = response.get("status_details")
-                if response.get("status") == "failed" and isinstance(details, dict):
+            if hit_token_limit:
+                # Usage is accounted for. Ignore unfinished actions and keep listening.
+                if holds or self.closing:
+                    self._finish_task = asyncio.create_task(self._finish_after_playback())
+                elif self.user_pending:
+                    await self.request_response()
+                return
+            if status not in {"completed", "cancelled"}:
+                if status == "failed" and isinstance(details, dict):
                     provider_error = details.get("error")
                     reason = (
                         provider_error.get("code") if isinstance(provider_error, dict) else None
@@ -439,8 +459,8 @@ class Realtime:
                     "Voice response failed",
                     reason=_provider_reason(reason, fallback="provider_response_failed"),
                 )
-            if response.get("status") == "cancelled" or rid in self.discarded_responses:
-                if response.get("status") == "completed":
+            if status == "cancelled" or rid in self.discarded_responses:
+                if status == "completed":
                     for item in output:
                         if item.get("type") == "function_call":
                             await self.send(

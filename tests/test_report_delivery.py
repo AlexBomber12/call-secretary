@@ -13,8 +13,9 @@ from call_secretary.summaries import SummaryError, SummaryWorker, fallback, rend
 from call_secretary.telegram import CapturedTelegram, DeliveryWorker, Enrollment, TelegramError
 
 
+@pytest.mark.parametrize("name", ["Alessandro Rossi", "Unità di assistenza Rossi"])
 def test_private_report_is_a_narrative_with_the_confirmed_details_and_two_number_sources(
-    tmp_path, family, rates
+    tmp_path, family, rates, name
 ):
     narrative = (
         "Звонящий просит перенести выдачу заказа на пятницу после обеда. "
@@ -28,7 +29,12 @@ def test_private_report_is_a_narrative_with_the_confirmed_details_and_two_number
             assert len(payload["utterances"]) == 3
             response = await super().generate(payload, language)
             summary = json.loads(response["text"])
-            summary.update(narrative=narrative, callback="+39000000127")
+            summary.update(
+                narrative=narrative + f" Организация: {name}.",
+                organization=name,
+                next_step=f"Перезвонить {name}.",
+                callback="+39000000127",
+            )
             return response | {"text": json.dumps(summary)}
 
     async def scenario():
@@ -53,9 +59,47 @@ def test_private_report_is_a_narrative_with_the_confirmed_details_and_two_number
             result = api.receipts[0]
             assert result["chat_id"] == "101" and call.cid in result["text"]
             assert narrative in result["text"]
+            assert name in result["text"]
             assert "Номер сети: +39000000123" in result["text"]
             assert "Контакт со слов звонящего: +39000000127" in result["text"]
             assert "Вопрос:" not in result["text"] and "Ответ:" not in result["text"]
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"narrative": "Il chiamante vuole spostare un appuntamento."},
+        {
+            "narrative": "Il chiamante vuole spostare un appuntamento.",
+            "organization": "Il chiamante vuole spostare un appuntamento",
+        },
+        {"narrative": "Звонящий просит перенести встречу. Ha chiesto una risposta."},
+        {"narrative": "Звонящий просит перенести встречу.", "uncertainties": ["Non è chiaro."]},
+    ],
+)
+def test_foreign_model_output_never_becomes_a_russian_telegram_report(
+    tmp_path, family, rates, fields
+):
+    class WrongLanguage(Provider):
+        async def generate(self, payload, language):
+            assert language == "ru"
+            response = await super().generate(payload, language)
+            return response | {"text": json.dumps(json.loads(response["text"]) | fields)}
+
+    async def scenario():
+        with Store(tmp_path / "state") as store:
+            call = CallController(store, family, Incoming("synthetic"), operator_profile="member_a")
+            await call.text("speech", "caller", "Vorrei spostare un appuntamento.", False, 1)
+            call.finish()
+            provider = WrongLanguage()
+            assert await SummaryWorker(store, family, provider=provider, rates=rates).process_one()
+            report = store.db.execute("SELECT text FROM outbox").fetchone()[0]
+            assert "Резюме на русском недоступно" in report
+            assert "Vorrei" not in report and "Non è" not in report and "Il chiamante" not in report
+            assert store.transcript(call.cid)[0]["text"].startswith("Vorrei ")
+            assert provider.calls == 1
 
     asyncio.run(scenario())
 
@@ -66,7 +110,7 @@ def test_private_report_is_a_narrative_with_the_confirmed_details_and_two_number
         ("ended", "", False, "Сообщение не оставлено"),
         ("caller_hangup_text_incomplete", "", False, "Часть речи не распознана"),
         ("provider_or_audio_error", "", False, "Сбой голосовой связи"),
-        ("ended", "Synthetic original words", True, "без перевода"),
+        ("ended", "Synthetic original words", True, "Резюме на русском недоступно"),
     ],
 )
 def test_no_message_partial_audio_and_failed_summary_have_distinct_reports(
@@ -89,9 +133,10 @@ def test_no_message_partial_audio_and_failed_summary_have_distinct_reports(
             report = store.db.execute("SELECT text FROM outbox").fetchone()[0]
             assert expected in report
             assert provider.calls == int(provider_fails)
-            assert ("без перевода" in report) == provider_fails
+            assert ("Резюме на русском недоступно" in report) == provider_fails
             if speech:
-                assert speech in report
+                assert speech not in report
+                assert store.transcript(call.cid)[0]["text"] == speech
 
     asyncio.run(scenario())
 
@@ -196,7 +241,9 @@ def test_paid_result_with_no_facts_keeps_available_original_words(tmp_path, fami
                 store, family, provider=EmptySummary(), rates=rates
             ).process_one()
             report = store.db.execute("SELECT text FROM outbox").fetchone()[0]
-            assert "без перевода" in report and "Synthetic original words" in report
+            assert "Резюме на русском недоступно" in report
+            assert "Synthetic original words" not in report
+            assert store.transcript(call.cid)[0]["text"] == "Synthetic original words"
         with pytest.raises(SummaryError):
             validate_summary([])
 

@@ -77,6 +77,8 @@ def test_summary_http_contract_is_bounded_private_and_structured(monkeypatch, st
             "Never format the recap as a list of questions and answers"
             in (payload["input"][0]["content"])
         )
+        assert "резюме на русском языке" in payload["input"][0]["content"]
+        assert "Не отмечай отсутствие года" in payload["input"][0]["content"]
         return httpx.Response(
             200,
             json={

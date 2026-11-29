@@ -196,13 +196,7 @@ def test_three_family_calls_reach_only_their_private_chat_across_restarts(
                 assert store.counts()["summary_pending"] == 3
             # Real persisted state is reopened between each stage of the journey.
             with Store(tmp_path / "state", mode="live") as store:
-                provider = GeneratedSummary(
-                    purpose={
-                        "ru": "Тестовый курьер просит перезвонить завтра.",
-                        "it": "Il corriere di prova chiede di essere richiamato domani.",
-                        "en": "The test courier asks for a callback tomorrow.",
-                    }[report_language]
-                )
+                provider = GeneratedSummary(purpose="Тестовый курьер просит перезвонить завтра.")
                 for _ in profiles:
                     assert await SummaryWorker(
                         store, f, provider=provider, rates=rates
@@ -210,7 +204,7 @@ def test_three_family_calls_reach_only_their_private_chat_across_restarts(
                 assert not await SummaryWorker(store, f).process_one()
                 assert len(provider.requests) == 3
                 for payload, language in provider.requests:
-                    assert language == report_language
+                    assert language == "ru"
                     assert WORDS[caller_language] in [r["text"] for r in payload["utterances"]]
             with Store(tmp_path / "state", mode="live") as store:
                 for _ in profiles:
@@ -330,7 +324,8 @@ def test_crash_unknown_bill_api_failure_telegram_retry_and_backup_restore(tmp_pa
             assert not await DeliveryWorker(store, family, api).process_one(now=69)
             assert await DeliveryWorker(store, family, api).process_one(now=71)
             assert api.receipts[0]["chat_id"] == "102"
-            assert "Synthetic unfinished request" in api.receipts[0]["text"]
+            assert "Резюме на русском недоступно" in api.receipts[0]["text"]
+            assert "Synthetic unfinished request" not in api.receipts[0]["text"]
             assert cid in api.receipts[0]["text"]
             assert store.transcript(cid)[0]["text"] == "Synthetic unfinished request"
             assert store.db.execute("SELECT closed FROM budget_reservations").fetchone()[0] == 0
@@ -502,15 +497,15 @@ def test_long_generated_report_keeps_limit_warning_route_and_status_after_restar
             for n in range(5):
                 await call.text(str(n), "caller", "A" * 16000, False, n)
             call.finish("duration_limit")
-            provider = GeneratedSummary(purpose="P" * 1000)
+            provider = GeneratedSummary(purpose="Просит проверить отопление.")
             # Return a valid, very verbose model result, deliberately omitting warnings.
             original_generate = provider.generate
 
             async def verbose(payload, language):
                 response = await original_generate(payload, language)
                 value = json.loads(response["text"])
-                value.update({k: "X" * 1000 for k in FIELDS})
-                response["text"] = json.dumps(value)
+                value.update(narrative="Ж" * 1000, callback="0" * 1000)
+                response["text"] = json.dumps(value, ensure_ascii=False)
                 return response
 
             provider.generate = verbose
@@ -526,18 +521,11 @@ def test_long_generated_report_keeps_limit_warning_route_and_status_after_restar
         with Store(tmp_path / "state") as store:
             result = report_for(store, cid)
             assert "transcript_truncated" in result["uncertainties"]
-            warning = {"ru": "часть текста", "it": "parte del testo", "en": "part of the text"}
-            route = {
-                "ru": "со слов звонящего",
-                "it": "indicato dal chiamante",
-                "en": "selected by caller",
-            }
-            status = {"ru": "лимит времени", "it": "limite di durata", "en": "duration limit"}
-            assert warning[language] in result["report"]
-            assert route[language] in result["report"]
-            assert status[language] in result["report"]
-            assert LABELS[language]["callback"] + ":" in result["report"]
-            assert "X" * 1000 in result["report"]
+            assert "часть текста" in result["report"]
+            assert "со слов звонящего" in result["report"]
+            assert "лимит времени" in result["report"]
+            assert LABELS["callback"] + ":" in result["report"]
+            assert "Ж" * 1000 in result["report"]
             assert "…" in result["report"]
             assert cid in result["report"] and len(result["report"]) <= 4000
             assert sum(len(r["text"]) for r in store.transcript(cid)) == 80000
@@ -546,10 +534,8 @@ def test_long_generated_report_keeps_limit_warning_route_and_status_after_restar
 
 
 @pytest.mark.parametrize("language", ["ru", "it", "en"])
-def test_long_offline_report_explicitly_says_only_part_of_caller_text_is_shown(
-    tmp_path, family, language
-):
-    """US-R09: a shortened original quote is not presented as the full message."""
+def test_long_offline_report_keeps_caller_words_local(tmp_path, family, language):
+    """US-R09: unavailable Russian prose leaves the original text in local storage."""
 
     async def scenario():
         f = replace(family, profiles=(replace(family.profiles[0], report_language=language),))
@@ -560,8 +546,8 @@ def test_long_offline_report_explicitly_says_only_part_of_caller_text_is_shown(
             await SummaryWorker(store, f).process_one()
             result = report_for(store, call.cid)
             assert "transcript_truncated" in result["uncertainties"]
-            warning = {"ru": "часть текста", "it": "parte del testo", "en": "part of the text"}
-            assert warning[language] in result["report"]
+            assert "Распознанный текст сохранён локально" in result["report"]
+            assert "M" * 1000 not in result["report"]
             assert store.transcript(call.cid)[0]["text"] == "M" * 1001
 
     asyncio.run(scenario())
