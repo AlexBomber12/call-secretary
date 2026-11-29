@@ -2,6 +2,16 @@
 
 Use one dedicated family bot; it can deliver private reports to all enrolled profiles. Existing SMS gateway credentials and bot settings are not read or modified.
 
+## Enrollment through the private bot
+
+Set `OWNER_TELEGRAM_CHAT_ID` in the private environment to the owner's existing, verified personal Telegram chat ID. Start the worker with the family profiles configured. The owner opens the bot and uses `/profiles` to see which profiles are connected. For a free profile, the owner sends `/invite <profile-id>` and forwards the resulting one-hour link privately to the intended recipient.
+
+The recipient opens the link and presses Start. The bot gives them an approval command. The recipient sends the command to the owner in their existing personal Telegram chat. The owner checks who sent it and pastes the command into their private chat with the bot. Both chats receive confirmation. A bare Start, an expired link, a group command or opening the link alone cannot activate the profile.
+
+Keep the owner setting empty to use the command-line enrollment flow below. When it is set, even a link generated with the command-line tool requires the owner's approval in Telegram. A restart without the owner setting cannot activate an outstanding approval link.
+
+## Initial setup and command-line enrollment
+
 1. In Telegram, open the official `@BotFather`, run `/newbot`, and choose a name/username. Save its token directly in private `.env` as `TELEGRAM_BOT_TOKEN`; do not paste the token into this chat, GitHub or a shell command.
 2. Run `call-secretary worker --offline-summaries` for initial enrollment. This uses Telegram but makes no OpenAI requests. The worker refuses a bot with an existing webhook and never removes it. Only one worker per state directory can poll updates.
 3. For each approved profile, run `call-secretary invite --profile <profile-id> --bot-username <bot-username>`. The printed link is a private credential valid for one hour. Give it only to its intended family member.

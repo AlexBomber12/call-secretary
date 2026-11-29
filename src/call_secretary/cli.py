@@ -129,7 +129,9 @@ def main(argv: list[str] | None = None) -> int:
                     if not re.fullmatch(r"[A-Za-z0-9_]{5,32}", username):
                         raise ConfigError("Invalid bot username")
                     token = Enrollment(store, settings.family).invite(
-                        args.profile, ttl_seconds=args.ttl_seconds
+                        args.profile,
+                        ttl_seconds=args.ttl_seconds,
+                        require_approval=bool(settings.env.get("OWNER_TELEGRAM_CHAT_ID")),
                     )
                     print(
                         json.dumps(
@@ -160,6 +162,7 @@ def main(argv: list[str] | None = None) -> int:
 
             settings.require("TELEGRAM_BOT_TOKEN")
             operator_chat = settings.env.get("ADMIN_TELEGRAM_CHAT_ID")
+            owner_chat = settings.env.get("OWNER_TELEGRAM_CHAT_ID")
             worker_provider, worker_rates = None, None
             if not args.offline_summaries and settings.env.get("OPENAI_API_KEY"):
                 try:
@@ -190,6 +193,7 @@ def main(argv: list[str] | None = None) -> int:
                                 operator_chat=operator_chat,
                             ),
                             operator_chat=operator_chat,
+                            owner_chat=owner_chat,
                         )
                 finally:
                     await client.close()
@@ -295,6 +299,7 @@ def main(argv: list[str] | None = None) -> int:
                 settings.require("TELEGRAM_BOT_TOKEN")
                 validate_token(settings.env["TELEGRAM_BOT_TOKEN"])
                 chat_id(settings.env.get("ADMIN_TELEGRAM_CHAT_ID"), "Operator chat")
+                chat_id(settings.env.get("OWNER_TELEGRAM_CHAT_ID"), "Enrollment owner chat")
                 database = settings.state_dir / "secretary.sqlite3"
                 if settings.state_dir.is_symlink() or database.is_symlink():
                     raise ConfigError("Use a private state directory without symlinks")

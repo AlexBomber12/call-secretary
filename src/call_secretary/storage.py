@@ -69,6 +69,16 @@ CREATE TABLE metadata (key TEXT PRIMARY KEY,value TEXT NOT NULL);
 PRAGMA user_version=1;
 """
 
+TELEGRAM_ENROLLMENT = """
+CREATE TABLE IF NOT EXISTS telegram_enrollment_requests (
+ profile_id TEXT PRIMARY KEY,
+ token_hash TEXT UNIQUE NOT NULL,
+ expires REAL NOT NULL,
+ chat_id TEXT UNIQUE,
+ approval_hash TEXT UNIQUE
+)
+"""
+
 
 def enable_wal(db: sqlite3.Connection) -> None:
     deadline = time.monotonic() + 5
@@ -120,6 +130,7 @@ class Store:
                         db.execute(statement)
                 elif version != 1:
                     raise StorageError("Unsupported database schema")
+                db.execute(TELEGRAM_ENROLLMENT)
             enable_wal(self.db)
             self.db.execute("PRAGMA synchronous=FULL")
             if mode is not None:
