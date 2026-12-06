@@ -8,7 +8,7 @@ from call_secretary.budget import Deadline, RateCard
 from call_secretary.config import ConfigError, Settings
 from call_secretary.isolated_audio import IsolatedAudio
 from call_secretary.locking import InstanceLock
-from call_secretary.routing import Incoming, Router
+from call_secretary.routing import Incoming
 from call_secretary.storage import Store
 from call_secretary.voice import Realtime, VoiceError, connect_api
 
@@ -29,7 +29,6 @@ async def run_audio_call(
     rates = RateCard.load(settings.env)
     if not any(p.enabled for p in settings.family.profiles):
         raise ConfigError("Enable a profile before microphone testing")
-    router = Router(settings.family)
     with (
         Store(settings.state_dir, mode="live") as store,
         InstanceLock(store.path.parent / "runtime.lock"),
@@ -59,8 +58,8 @@ async def run_audio_call(
                     endpoint,
                     controller,
                     rates,
-                    router.instructions(controller.profile),
-                    router.tools(controller.profile),
+                    controller.router.instructions(controller.profile),
+                    controller.router.tools(controller.profile),
                     settings.env["REALTIME_VOICE"],
                 )
                 voice = session

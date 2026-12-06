@@ -25,7 +25,7 @@ class CallController:
         operator_profile: str | None = None,
     ):
         self.store, self.family, self.rates, self.paid = store, family, rates, paid
-        self.router = Router(family)
+        self.router = Router(family, fixed_line=incoming.ingress_id == "vodafone-sip")
         self.ledger = Ledger(store, family.monthly_budget_eur, family.timezone)
         self.profile: Profile | None = None
         self.ended = False
@@ -90,6 +90,8 @@ class CallController:
             return ToolReply("call_already_ended", finish=True)
         if name == "finish_call" and not arguments:
             return ToolReply("finished", finish=True)
+        if self.router.fixed_line:
+            return ToolReply("recipient_fixed_or_unsupported_tool")
         if name == REPORT_RECIPIENT_CONFLICT and not arguments and self.profile is not None:
             self.store.dispute_recipient(self.cid)
             return ToolReply(
