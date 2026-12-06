@@ -1,6 +1,8 @@
 # Telephone runtime and SERVER operations
 
-H1 passed on SERVER for the dedicated SIM7600E-H with QMI and USB PCM. Live Realtime, private Telegram delivery, H2 and installation under the service account are pending. [Hardware acceptance](hardware-acceptance.md)
+Актуальный путь для выделенной линии на SERVER описан в [руководстве SIP-секретаря](sip-service.md). Далее также описан отдельный вариант с USB-модемом.
+
+H1 passed on SERVER for the dedicated SIM7600E-H with QMI and USB PCM. For the USB-modem deployment, live Realtime, private Telegram delivery, H2 and installation under the service account are pending. [Hardware acceptance](hardware-acceptance.md)
 
 ## The seven formerly missing scenarios
 
