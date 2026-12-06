@@ -1,5 +1,7 @@
 # call-secretary
 
+Выделенная SIP-линия работает через Asterisk в Docker. Шлюз регистрируется у оператора по выделенному маршруту, а агент принимает аудио через локальный Unix-сокет. См. [эксплуатацию SIP](docs/server-operations.md#sip-пилот).
+
 Self-hosted family voice secretary for calls forwarded to dedicated mobile SIM/USB modem endpoints. It takes a message in the caller's language and sends a private Telegram summary to the selected family member.
 
 **Status:** H1 hardware acceptance passed on the dedicated SIM7600E-H with QMI voice control and USB PCM. Live Realtime and private Telegram acceptance, H2 forwarding and installation on SERVER are pending. [H1 results](docs/hardware-acceptance.md)

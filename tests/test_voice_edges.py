@@ -328,6 +328,36 @@ def test_completed_tools_update_profile_and_finish_after_playback(rates):
     asyncio.run(scenario())
 
 
+def test_hangup_settles_pending_response_and_final_speech_without_a_new_response(rates):
+    async def scenario():
+        socket, hooks = Socket(), Hooks()
+        voice = Realtime(socket, Endpoint(), hooks, rates, "p", [], "v")
+        voice.ready = True
+        await voice.request_response()
+        await voice.handle({"type": "input_audio_buffer.speech_started", "item_id": "provisional"})
+        draining = asyncio.create_task(voice.drain_after_disconnect())
+        await asyncio.sleep(0)
+        await voice.handle({"type": "input_audio_buffer.committed", "item_id": "final"})
+        await voice.handle(
+            {
+                "type": "conversation.item.input_audio_transcription.completed",
+                "item_id": "final",
+                "transcript": "Synthetic final words",
+            }
+        )
+        assert not draining.done()
+        await voice.handle(done("answer"))
+        await asyncio.wait_for(draining, 0.5)
+        await voice.drain_after_disconnect()
+        events = [event["type"] for event in socket.sent]
+        assert events.count("response.create") == 1
+        assert "response.cancel" in events and "input_audio_buffer.commit" in events
+        assert hooks.texts[0][2] == "Synthetic final words"
+        assert voice.usage_complete and voice.transcript_complete
+
+    asyncio.run(scenario())
+
+
 def test_finish_waits_bounded_time_for_missing_transcription(rates):
     async def scenario():
         voice = Realtime(Socket(), Endpoint(), Hooks(), rates, "p", [], "v")
@@ -392,7 +422,7 @@ def test_disconnection_waits_only_for_known_committed_transcripts(rates, report,
         assert voice.transcript_complete == (report == "completed")
         assert [t[0] for t in hooks.texts] == (["wanted"] if report == "completed" else [])
         assert voice.committed_items == {"wanted"}
-        assert socket.sent == sent
+        assert socket.sent == sent + [{"type": "response.cancel"}]
         assert voice.playback.queue.empty()
 
     asyncio.run(scenario())

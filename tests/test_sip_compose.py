@@ -20,3 +20,11 @@ def test_gateway_health_requires_pjsip_channel_technology():
     assert "core show channeltypes" in check
     assert "^PJSIP[[:space:]]" in check
     assert "pjsip show registrations" in check
+
+
+def test_single_channel_admission_precedes_answer_and_enabled_units_prevent_start():
+    repo = Path(__file__).resolve().parents[1]
+    script = (repo / "deploy/sip/gateway.sh").read_text()
+    assert script.index("TRYLOCK") < script.index("Answer()")
+    assert "Busy(" in script and "require=func_lock.so" in script
+    assert "systemctl is-enabled" in (repo / "deploy/start-sip.sh").read_text()

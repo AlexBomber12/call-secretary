@@ -11,8 +11,8 @@ target=$private/sip-family.yaml
 state=/var/lib/call-secretary
 [[ -s $private/sip/vodafone.json && -s $private/secretary.env && -s $private/family.yaml ]]
 for unit in call-secretary-phone call-secretary-worker; do
-  if systemctl is-active --quiet "$unit"; then
-    echo "Existing service is active: $unit"; exit 1
+  if systemctl is-active --quiet "$unit" || systemctl is-enabled --quiet "$unit"; then
+    echo "Existing service is active or enabled: $unit"; exit 1
   fi
 done
 export SECRETARY_UID SECRETARY_GID
@@ -29,6 +29,7 @@ import sys
 from pathlib import Path
 import yaml
 from call_secretary.config import Settings, chat_id
+from call_secretary.routing import SIP_INGRESS
 from call_secretary.storage import Store
 from call_secretary.sip_profile import configure_recipient
 from call_secretary.telegram import Enrollment
@@ -48,7 +49,7 @@ if not name.strip() or len(name) > 80:
 data = yaml.safe_load(source.read_text())
 binding = None
 # Only a previously installed overlay can own unfinished SIP calls on restart.
-owned_ingress = "vodafone-sip" if (root / "sip-family.yaml").exists() else None
+owned_ingress = SIP_INGRESS if (root / "sip-family.yaml").exists() else None
 db = cfg.state_dir / "secretary.sqlite3"
 if db.exists():
     with Store(cfg.state_dir, mode="live") as store:

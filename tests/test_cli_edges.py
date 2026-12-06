@@ -19,6 +19,26 @@ def command(settings, monkeypatch):
     return lambda *args: cli.main(list(args))
 
 
+def test_review_lists_local_ids_without_messages_or_contacts(command, settings, capsys):
+    with Store(settings.state_dir) as store:
+        cid = store.create_call("shared", "private-contact")
+        store.end_call(cid)
+        store.db.execute("INSERT INTO budget_reservations VALUES(?,?,1,0,0)", (cid, "2026-01"))
+        store.db.execute(
+            "INSERT INTO outbox(id,call_id,profile_id,chat_id,text,state) "
+            "VALUES('job',?,'p','123','private-text','blocked')",
+            (cid,),
+        )
+    assert command("review") == 0
+    raw = capsys.readouterr().out
+    assert "private" not in raw
+    assert {key: [r["id"] for r in rows] for key, rows in json.loads(raw).items()} == {
+        "routing": [cid],
+        "budget": [cid],
+        "delivery": [cid],
+    }
+
+
 def test_cli_device_commands_do_not_need_family_or_open_devices(command, monkeypatch, capsys):
     from call_secretary import audio
 
@@ -155,8 +175,11 @@ def test_cli_worker_always_closes_its_client(command, settings, monkeypatch, off
         async def close(self):
             self.closed = True
 
-    async def work(store, family, client, worker, *, operator_chat, owner_chat):
+    async def work(
+        store, family, client, worker, *, operator_chat, owner_chat, billing_reviewed_on
+    ):
         assert bool(worker.provider) is not offline
+        assert (billing_reviewed_on is None) == offline
 
     monkeypatch.setattr(telegram, "TelegramClient", Client)
     monkeypatch.setattr(telegram, "run_workers", work)

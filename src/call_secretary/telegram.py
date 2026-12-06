@@ -9,11 +9,13 @@ import re
 import secrets
 import sqlite3
 import time
+from contextlib import suppress
 from typing import Any, Protocol
 
 import httpx
 
 from call_secretary import health
+from call_secretary.budget import billing_status
 from call_secretary.config import ConfigError, Family, chat_id
 from call_secretary.http_io import json_body
 from call_secretary.storage import OPERATOR_ALERT_PROFILE, Store
@@ -336,13 +338,7 @@ class DeliveryWorker:
                 return True
         try:
             if operator:
-                chat = await self.api.request("getChat", {"chat_id": row["chat_id"]})
-                if (
-                    not isinstance(chat, dict)
-                    or chat.get("type") != "private"
-                    or str(chat.get("id")) != row["chat_id"]
-                ):
-                    raise TelegramError(400)
+                await verify_private_chat(self.api, row["chat_id"])
             await self.api.request("sendMessage", {"chat_id": row["chat_id"], "text": row["text"]})
             health.update(self.store, "telegram", "ready")
             self.store.delivery_complete(oid, token)
@@ -493,6 +489,33 @@ class BotPoller:
                 )
 
 
+async def verify_private_chat(api: TelegramAPI, target: str) -> None:
+    chat = await api.request("getChat", {"chat_id": target})
+    if not isinstance(chat, dict) or chat.get("type") != "private" or str(chat.get("id")) != target:
+        raise TelegramError(400)
+
+
+async def notify_billing_review(store: Store, api: TelegramAPI, target: str, reviewed: str) -> None:
+    policy = billing_status({"BILLING_REVIEWED_ON": reviewed})
+    state = policy["state"]
+    if state == "current":
+        return
+    revision = f"{target}:{reviewed}:{state}"
+    with store.transaction() as db:
+        last = db.execute("SELECT value FROM metadata WHERE key='billing_notice'").fetchone()
+    if last and last[0] == revision:
+        return
+    text = (
+        f"Проверьте тарифы голосового API. Текущая проверка действует до {policy['valid_through']}."
+        if state == "expires_soon"
+        else "Требуется проверка тарифов голосового API. Платные звонки приостановлены."
+    )
+    await verify_private_chat(api, target)
+    await api.request("sendMessage", {"chat_id": target, "text": text})
+    with store.transaction() as db:
+        db.execute("INSERT OR REPLACE INTO metadata VALUES('billing_notice',?)", (revision,))
+
+
 async def run_workers(
     store: Store,
     family: Family,
@@ -501,6 +524,7 @@ async def run_workers(
     *,
     operator_chat: str | None = None,
     owner_chat: str | None = None,
+    billing_reviewed_on: str | None = None,
 ) -> None:
     poller = BotPoller(store, family, api, owner_chat=owner_chat)
     backoff = 2
@@ -533,8 +557,14 @@ async def run_workers(
             await asyncio.sleep(0.5)
 
     async def updates() -> None:
+        next_check = 0.0
+        target = operator_chat or owner_chat
         while True:
             try:
+                if billing_reviewed_on is not None and target and time.monotonic() >= next_check:
+                    next_check = time.monotonic() + 3600
+                    with suppress(TelegramError):
+                        await notify_billing_review(store, api, target, billing_reviewed_on)
                 await poller.poll_once()
             except TelegramError as exc:
                 if not exc.transient:

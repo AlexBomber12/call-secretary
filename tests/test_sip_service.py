@@ -8,6 +8,65 @@ from call_secretary.config import ConfigError, IngressRoute
 from call_secretary.sip_audio import SipAudio
 
 
+@pytest.mark.parametrize("hung_up", [False, True])
+def test_sip_plays_local_prompt_after_paid_session_failure(
+    settings, tmp_path, monkeypatch, hung_up
+):
+    profile = replace(settings.family.profiles[0], telegram_chat_id="123")
+    family = replace(
+        settings.family,
+        profiles=(profile,),
+        routes=(IngressRoute("vodafone-sip", profile.id, None, True),),
+    )
+    phrase = tmp_path / "prompt"
+    phrase.write_bytes(bytes(960))
+    monkeypatch.setattr(sip, "SERVICE_PROMPT", phrase)
+
+    class Writer:
+        data = b""
+
+        def write(self, data):
+            self.data += data
+
+        async def drain(self):
+            pass
+
+        def close(self):
+            pass
+
+        async def wait_closed(self):
+            pass
+
+    writer = Writer()
+
+    class Server:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            pass
+
+        async def serve_forever(self):
+            pass
+
+    async def serve(handler, *, path):
+        reader = asyncio.StreamReader()
+        reader.feed_data(b"\x01\x00\x10" + bytes(16))
+        if hung_up:
+            reader.feed_eof()
+        await handler(reader, writer)
+        return Server()
+
+    async def fail(s, selected, incoming, open_audio):
+        await (await open_audio()).close()
+        raise ConfigError("unavailable")
+
+    monkeypatch.setattr(asyncio, "start_unix_server", serve, raising=False)
+    monkeypatch.setattr(sip, "run_audio_call", fail)
+    asyncio.run(sip.run_sip(replace(settings, family=family)))
+    assert writer.data == (b"" if hung_up else b"\x10\x01\x40" + bytes(320))
+
+
 def test_sip_needs_verified_private_route(settings):
     with pytest.raises(ConfigError, match="dedicated SIP route"):
         asyncio.run(sip.run_sip(settings))

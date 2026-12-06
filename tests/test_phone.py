@@ -464,7 +464,7 @@ def test_caller_hangup_keeps_late_committed_words_and_stops_voice_output(setting
         expected_events = (
             []
             if transcription == "early"
-            else ["session.update", "response.create", "response.create"]
+            else ["session.update", "response.create", "response.create", "response.cancel"]
         )
         assert [event["type"] for event in provider.sent] == expected_events
 
@@ -959,7 +959,9 @@ def test_invalid_paid_policy_does_not_disable_free_error_reports_or_enrollment(
         clients.append(value)
         return value
 
-    async def workers(store, family, api, summary, *, operator_chat, owner_chat):
+    async def workers(
+        store, family, api, summary, *, operator_chat, owner_chat, billing_reviewed_on
+    ):
         assert summary.provider is None and summary.rates is None
         enrollment = Enrollment(store, family)
         enrollment.claim(enrollment.invite("member_a"), "101")

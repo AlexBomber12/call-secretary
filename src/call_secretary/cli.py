@@ -45,6 +45,7 @@ def parser() -> argparse.ArgumentParser:
         "--expect-state-dir", type=Path, help="Require this effective state directory"
     )
     sub.add_parser("status", help="Show readiness, never secrets or transcript contents")
+    sub.add_parser("review", help="List calls needing operator attention with their local IDs")
     sub.add_parser("phone-run", help="Run accepted dedicated hardware; requires explicit H1 gate")
     sub.add_parser("sip-run", help="Answer calls from the dedicated SIP gateway")
     modem = sub.add_parser("modem-inspect", help="List ports, or inspect one explicit device")
@@ -110,6 +111,31 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"pcm_bytes": size, "audible_quality": "operator_check_required"}))
             return 0
         settings = Settings.load(args.profiles, args.env_file)
+        if args.command == "review":
+            from call_secretary.storage import Store
+            from call_secretary.summaries import call_timestamp
+
+            queries = {
+                "routing": "SELECT id,started FROM calls WHERE ended IS NOT NULL AND "
+                "(profile_id IS NULL OR status='recipient_disputed')",
+                "delivery": "SELECT DISTINCT c.id,c.started FROM calls c JOIN outbox o "
+                "ON c.id=o.call_id WHERE o.state IN ('blocked','waiting_destination')",
+                "budget": "SELECT DISTINCT c.id,c.started FROM calls c JOIN budget_reservations b "
+                "ON c.id=b.call_id WHERE b.closed=0 AND c.ended IS NOT NULL",
+            }
+            with Store(settings.state_dir) as store, store.transaction() as db:
+                listing = {
+                    label: [
+                        {
+                            "id": row["id"],
+                            "time": call_timestamp(dict(row), settings.family.timezone),
+                        }
+                        for row in db.execute(query + " ORDER BY started DESC")
+                    ]
+                    for label, query in queries.items()
+                }
+            print(json.dumps(listing, ensure_ascii=False))
+            return 0
         if args.command == "sip-run":
             from call_secretary.sip import run_sip
 
@@ -200,6 +226,9 @@ def main(argv: list[str] | None = None) -> int:
                             ),
                             operator_chat=operator_chat,
                             owner_chat=owner_chat,
+                            billing_reviewed_on=None
+                            if args.offline_summaries
+                            else settings.env.get("BILLING_REVIEWED_ON", ""),
                         )
                 finally:
                     await client.close()

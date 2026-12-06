@@ -1,5 +1,11 @@
+FROM python:3.12-slim-bookworm AS prompt
+RUN apt-get update && apt-get install -y --no-install-recommends espeak-ng
+COPY src /src
+RUN PYTHONPATH=/src python -c "from pathlib import Path; from call_secretary.fallback_audio import local_phrase; Path('/service-prompt.pcm').write_bytes(local_phrase())"
+
 FROM python:3.12-slim-bookworm
 WORKDIR /app
+COPY --from=prompt /service-prompt.pcm ./
 COPY pyproject.toml README.md requirements.lock ./
 COPY src/ ./src/
 RUN pip install --no-cache-dir --constraint requirements.lock .

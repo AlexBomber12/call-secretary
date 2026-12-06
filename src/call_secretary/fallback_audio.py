@@ -2,15 +2,23 @@
 
 from __future__ import annotations
 
+import asyncio
 import audioop
 import io
 import shutil
 import subprocess
 import wave
 
-from call_secretary.audio import AudioError
+from call_secretary.audio import FRAME_BYTES, AudioEndpoint, AudioError
 
 PHRASE = "Mi dispiace, al momento non posso prendere un messaggio. Riprovi più tardi."
+
+
+async def play_phrase(endpoint: AudioEndpoint, phrase: bytes) -> None:
+    await endpoint.interrupt()
+    for offset in range(0, len(phrase), FRAME_BYTES):
+        await endpoint.write(phrase[offset : offset + FRAME_BYTES])
+    await asyncio.sleep(min(2, endpoint.latency_ms / 1000))
 
 
 def local_phrase() -> bytes:

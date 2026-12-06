@@ -8,6 +8,7 @@ import uuid
 
 async def inbound(media_path):
     connected = asyncio.Event()
+    release = asyncio.Event()
 
     async def accept(reader, writer):
         try:
@@ -17,6 +18,7 @@ async def inbound(media_path):
             elif prefix == b"\x01\x00\x10":
                 await asyncio.wait_for(reader.readexactly(16), 5)
                 connected.set()
+                await release.wait()
         finally:
             writer.close()
             await writer.wait_closed()
@@ -70,7 +72,17 @@ async def inbound(media_path):
                 contact = re.search(r"(?im)^Contact:\s*<([^>]+)>", message)[1]
                 send("ACK", contact, to_header)
                 await connected.wait()
+                call_id = uuid.uuid4().hex
+                send("INVITE", target, to, offer)
+                while True:
+                    reply = (await responses.get()).decode()
+                    if f"Call-ID: {call_id}" in reply:
+                        code = int(reply.split(" ", 2)[1])
+                        if code >= 200:
+                            assert code == 486, f"Expected busy before answer, got {code}"
+                            break
         finally:
+            release.set()
             client.close()
 
 

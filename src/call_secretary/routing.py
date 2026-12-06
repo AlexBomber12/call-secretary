@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from call_secretary.config import Family, Profile
 
 REPORT_RECIPIENT_CONFLICT = "report_recipient_conflict"
+SIP_INGRESS = "vodafone-sip"
 
 
 @dataclass(frozen=True)

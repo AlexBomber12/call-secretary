@@ -8,7 +8,7 @@ from typing import Any
 from call_secretary.audio import RATE
 from call_secretary.budget import BudgetError, Ledger, RateCard
 from call_secretary.config import ConfigError, Family, Profile
-from call_secretary.routing import REPORT_RECIPIENT_CONFLICT, Incoming, Router
+from call_secretary.routing import REPORT_RECIPIENT_CONFLICT, SIP_INGRESS, Incoming, Router
 from call_secretary.storage import Store
 from call_secretary.voice import Realtime, ToolReply
 
@@ -25,7 +25,7 @@ class CallController:
         operator_profile: str | None = None,
     ):
         self.store, self.family, self.rates, self.paid = store, family, rates, paid
-        self.router = Router(family, fixed_line=incoming.ingress_id == "vodafone-sip")
+        self.router = Router(family, fixed_line=incoming.ingress_id == SIP_INGRESS)
         self.ledger = Ledger(store, family.monthly_budget_eur, family.timezone)
         self.profile: Profile | None = None
         self.ended = False

@@ -69,7 +69,7 @@ The report contains the caller's request, material clarifications and expected a
 
 Reports keep their chat and call ID across retries. The worker retries transient Telegram startup failures and respects the delay in a 429 response. An active webhook or permanent authentication failure stops the worker and leaves the queue intact. A lost success response can produce a duplicate with the same call ID. [Telegram Bot API](https://core.telegram.org/bots/api)
 
-Set `ADMIN_TELEGRAM_CHAT_ID` to the operator's positive private chat ID to enable alerts for unresolved or disputed recipients. The bot checks the chat before sending. Alerts contain the call time, routing status, and call ID. The conversation stays in private application state.
+Set `ADMIN_TELEGRAM_CHAT_ID` to the operator's positive private chat ID to enable alerts for unresolved or disputed recipients. The bot checks the chat before sending. Alerts show the local call time and routing status. Use the local review command for the internal ID. The conversation stays in private application state.
 
 ## Stage installation, without activating phone service
 
@@ -131,3 +131,16 @@ The units use a dedicated account, 0700 state, 0077 umask, no core dumps, restri
 ли на него секретарь в следующей реплике. При изменении инструкции перенесите в
 тест вымышленный пример такой ситуации. На контрольном звонке проверьте ответ на
 слух. Содержание реального разговора остаётся на SERVER.
+
+### SIP-пилот
+
+Запуск выполняет `deploy/start-sip.sh` после проверки сети и приватной конфигурации.
+Для выделенной линии используется один голосовой канал. Второй вызов получает сигнал
+занятости. Если платный сеанс недоступен, шлюз передаёт местную итальянскую фразу.
+Для разбора выполните `docker exec call-secretary-sip-reports-1 call-secretary --profiles /config/family.yaml --env-file /config/secretary.env review`.
+Команда показывает внутренние ID, местное время, спорные и неназначенные звонки,
+задержанные доставки и незакрытые резервы. Сумму сверяют с биллингом перед budget-reconcile.
+Работающий обработчик уведомляет оператора или владельца о приближении срока проверки тарифов.
+
+Для проверки NAT позвоните ближе к концу интервала регистрации после простоя.
+Проверьте входящий вызов и двустороннюю речь. Обновление регистрации запускает интервал заново.

@@ -2,6 +2,7 @@
 
 import asyncio
 import audioop
+import logging
 from typing import Any
 
 from call_secretary.audio import RATE, AudioError
@@ -10,19 +11,33 @@ from call_secretary.audio import RATE, AudioError
 class SipAudio:
     latency_ms = 20
 
-    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+    def __init__(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        *,
+        close_writer: bool = True,
+    ):
         self.reader, self.writer = reader, writer
+        self.close_writer = close_writer
         self.input_state: Any = None
         self.output_state: Any = None
 
     async def read(self) -> bytes:
-        kind = await self.reader.read(1)
-        if not kind:
-            return b""
-        header = kind + await self.reader.readexactly(2)
+        while True:
+            kind = await self.reader.read(1)
+            if not kind:
+                return b""
+            header = kind + await self.reader.readexactly(2)
+            if header != b"\x03\x00\x01":
+                break
+            await self.reader.readexactly(1)
         size = int.from_bytes(header[1:], "big")
         if header == bytes(3):
             return b""
+        if kind == b"\xff":
+            logging.getLogger(__name__).warning("AudioSocket peer signalled a transport error")
+            raise AudioError("AudioSocket peer reported an error")
         if header[0] != 0x10 or not 2 <= size <= 1920 or size % 2:
             raise AudioError("Invalid telephone audio frame")
         raw = await self.reader.readexactly(size)
@@ -40,5 +55,6 @@ class SipAudio:
         self.output_state = None
 
     async def close(self) -> None:
-        self.writer.close()
-        await self.writer.wait_closed()
+        if self.close_writer:
+            self.writer.close()
+            await self.writer.wait_closed()

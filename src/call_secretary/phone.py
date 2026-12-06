@@ -12,11 +12,11 @@ from dataclasses import dataclass
 from typing import Any
 
 from call_secretary import health
-from call_secretary.audio import FRAME_BYTES, AudioEndpoint, FatalAudioError
+from call_secretary.audio import AudioEndpoint, FatalAudioError
 from call_secretary.budget import BudgetError, RateCard
 from call_secretary.calls import CallController
 from call_secretary.config import ConfigError, Settings
-from call_secretary.fallback_audio import local_phrase
+from call_secretary.fallback_audio import local_phrase, play_phrase
 from call_secretary.isolated_audio import AudioSpec, IsolatedAudio
 from call_secretary.locking import InstanceLock
 from call_secretary.modem import ModemError, at_query, open_serial
@@ -288,10 +288,7 @@ async def handle_call(
                 # unreaped native failure stays fatal through final cleanup.
                 await endpoint.close()
                 endpoint = await open_audio()
-            await endpoint.interrupt()
-            for offset in range(0, len(phrase), FRAME_BYTES):
-                await endpoint.write(phrase[offset : offset + FRAME_BYTES])
-            await asyncio.sleep(min(2, endpoint.latency_ms / 1000))
+            await play_phrase(endpoint, phrase)
 
     async def release_owned_call() -> None:
         try:

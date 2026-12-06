@@ -9,16 +9,17 @@ from uuid import UUID
 
 from call_secretary.audio import AudioEndpoint
 from call_secretary.config import ConfigError, Settings
-from call_secretary.routing import Incoming, Router
+from call_secretary.fallback_audio import play_phrase
+from call_secretary.routing import SIP_INGRESS, Incoming, Router
 from call_secretary.runtime import run_audio_call
 from call_secretary.sip_audio import SipAudio
 
 MEDIA_SOCKET = Path("/run/call-secretary-media/agent.sock")
+SERVICE_PROMPT = Path("/app/service-prompt.pcm")
 
 
 async def run_sip(settings: Settings) -> None:
-    settings.validate_live()
-    incoming = Incoming("vodafone-sip")
+    incoming = Incoming(SIP_INGRESS)
     profile = Router(settings.family).incoming(incoming).profile
     if profile is None or not profile.telegram_chat_id:
         raise ConfigError("Configure a verified dedicated SIP route and a private report chat")
@@ -50,12 +51,21 @@ async def run_sip(settings: Settings) -> None:
                         return
                     caller = callers.pop(await reader.readexactly(16), None)
 
-                async def open_audio() -> AudioEndpoint:
-                    return SipAudio(reader, writer)
+                audio = SipAudio(reader, writer, close_writer=False)
 
-                await run_audio_call(
-                    settings, None, Incoming(incoming.ingress_id, caller), open_audio
-                )
+                async def open_audio() -> AudioEndpoint:
+                    return audio
+
+                try:
+                    await run_audio_call(
+                        settings, None, Incoming(incoming.ingress_id, caller), open_audio
+                    )
+                except Exception:
+                    if not reader.at_eof():
+                        phrase = SERVICE_PROMPT.read_bytes()
+                        async with asyncio.timeout(18):
+                            await play_phrase(audio, phrase)
+                    raise
         except Exception as exc:
             logging.getLogger(__name__).warning("SIP session ended (%s)", type(exc).__name__)
         finally:

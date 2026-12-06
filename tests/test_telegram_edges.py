@@ -1,5 +1,6 @@
 import asyncio
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -19,6 +20,27 @@ from call_secretary.telegram import (
     TelegramError,
     run_workers,
 )
+
+
+def test_billing_reminder_is_private_and_sent_once_per_threshold(tmp_path):
+    class Private(API):
+        async def request(self, method, payload):
+            if method == "getChat":
+                return {"type": "private", "id": 101}
+            return await super().request(method, payload)
+
+    async def scenario():
+        today = datetime.now(UTC).date()
+        api = Private()
+        for days in (0, 27, 27, 32, 32):
+            with Store(tmp_path / "state") as store:
+                await telegram.notify_billing_review(
+                    store, api, "101", (today - timedelta(days=days)).isoformat()
+                )
+        assert len(api.sent) == 2
+        assert "действует до" in api.sent[0]["text"] and "приостановлены" in api.sent[1]["text"]
+
+    asyncio.run(scenario())
 
 
 @pytest.mark.parametrize("token", ["", "bad token", "bad/token"])
@@ -218,7 +240,9 @@ def test_worker_group_retries_transient_poll_errors_then_stops_on_auth_failure(
     async def scenario():
         with Store(tmp_path / "state") as store:
             with pytest.raises(ExceptionGroup) as error:
-                await run_workers(store, family, Poll(), Summary())
+                await run_workers(
+                    store, family, Poll(), Summary(), owner_chat="101", billing_reviewed_on=""
+                )
             assert any(isinstance(e, TelegramError) for e in error.value.exceptions)
             assert counts["summary"] and counts["delivery"] and counts["poll"] == 3
             assert 3 in sleeps and 0.5 in sleeps

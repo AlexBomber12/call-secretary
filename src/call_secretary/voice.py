@@ -167,6 +167,9 @@ class Realtime:
         self.cleanup_timeout = 2.0
         self.transcription_grace = 2.0
         self.disconnected = False
+        self._drain_lock = asyncio.Lock()
+        self._vad_item: str | None = None
+        self._speech_active = False
         self.playback_stopped = False
 
     async def send(self, event: dict[str, Any]) -> None:
@@ -221,7 +224,7 @@ class Realtime:
 
     @property
     def transcript_complete(self) -> bool:
-        return self.committed_items <= self.transcribed_items
+        return self._vad_item is None and self.committed_items <= self.transcribed_items
 
     async def _wait_for_transcriptions(self) -> None:
         with suppress(TimeoutError):
@@ -229,6 +232,7 @@ class Realtime:
                 while (
                     self.committed_items - self.transcribed_items - self.failed_transcriptions
                     or self.pending_assistant_transcripts
+                    or (self.disconnected and (self.pending or self._vad_item is not None))
                 ):
                     self._transcription_changed.clear()
                     await self._transcription_changed.wait()
@@ -248,10 +252,20 @@ class Realtime:
         return await self.playback.interrupt(still_generating=still_generating)
 
     async def drain_after_disconnect(self) -> None:
+        async with self._drain_lock:
+            if not self.disconnected:
+                await self._drain()
+
+    async def _drain(self) -> None:
         self.disconnected = True
         self._cancel_finish()
         if self.ready:
             try:
+                async with asyncio.timeout(self.cleanup_timeout):
+                    if self._speech_active:
+                        await self.socket.send(json.dumps({"type": "input_audio_buffer.commit"}))
+                    if self.pending:
+                        await self.socket.send(json.dumps({"type": "response.cancel"}))
                 interrupted = await asyncio.wait_for(
                     self._interrupt_playback(), self.cleanup_timeout
                 )
@@ -304,6 +318,7 @@ class Realtime:
     async def handle(self, event: dict[str, Any]) -> None:
         kind = event.get("type")
         if self.disconnected and kind not in {
+            "input_audio_buffer.committed",
             "response.done",
             TRANSCRIPTION_DONE,
             TRANSCRIPTION_FAILED,
@@ -333,6 +348,8 @@ class Realtime:
             self.ready = True
             await self.request_response(initial=True)
         elif kind == "input_audio_buffer.speech_started":
+            self._vad_item = str(event.get("item_id", ""))
+            self._speech_active = True
             await self.hooks.activity(speaking=True)
             if self.active_response_id:
                 self.discarded_responses.add(self.active_response_id)
@@ -355,12 +372,18 @@ class Realtime:
                     }
                 )
         elif kind == "input_audio_buffer.speech_stopped":
+            self._speech_active = False
             await self.hooks.activity(speaking=False)
         elif kind == "input_audio_buffer.committed":
             item_id = str(event.get("item_id", ""))
+            if self.disconnected and self._vad_item is None:
+                return
             if item_id not in self.committed_items:
+                self._vad_item = None
+                self._speech_active = False
                 self.committed_items.add(item_id)
-                await self.request_response()
+                if not self.disconnected:
+                    await self.request_response()
         elif kind == "response.output_audio.delta":
             iid = str(event["item_id"])
             self.pending_assistant_transcripts.add(iid)
@@ -462,6 +485,7 @@ class Realtime:
                 self._usage_uncertain = True
                 raise
             self.pending = False
+            self._transcription_changed.set()
             await self.hooks.activity()
             if self.disconnected:
                 return
