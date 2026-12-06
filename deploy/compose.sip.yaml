@@ -1,8 +1,5 @@
 name: call-secretary-sip
 x-agent: &agent
-  build:
-    context: ..
-    dockerfile: deploy/sip/agent.Dockerfile
   image: call-secretary-agent:local
   user: "${SECRETARY_UID:?}:${SECRETARY_GID:?}"
   restart: unless-stopped
@@ -21,6 +18,9 @@ x-agent: &agent
 services:
   agent:
     <<: *agent
+    build:
+      context: ..
+      dockerfile: deploy/sip/agent.Dockerfile
     command: [sip-run]
     volumes:
       - /etc/call-secretary/sip-family.yaml:/config/family.yaml:ro
@@ -34,6 +34,7 @@ services:
       retries: 5
   reports:
     <<: *agent
+    pull_policy: never
     command: [worker]
   gateway:
     build:
