@@ -13,6 +13,7 @@ from decimal import Decimal
 
 import httpx
 import pytest
+from report_helpers import queued_report
 
 from call_secretary.budget import Ledger
 from call_secretary.calls import CallController
@@ -213,9 +214,16 @@ def test_three_family_calls_reach_only_their_private_chat_across_restarts(
                 for n, (cid, p, message) in enumerate(
                     zip(cids, profiles, deliveries, strict=True), start=101
                 ):
-                    assert message["chat_id"] == str(n) and cid in message["text"]
+                    assert (
+                        message["chat_id"] == str(n)
+                        and queued_report(store, cid) == message["text"]
+                    )
                     assert p.owner_name in message["text"]
-                    assert all(other not in message["text"] for other in cids if other != cid)
+                    assert all(
+                        queued_report(store, other) != message["text"]
+                        for other in cids
+                        if other != cid
+                    )
                     assert store.call(cid)["profile_id"] == p.id
                     assert store.call(cid)["caller_number"] == (None if hidden else "+39000000999")
                     assert (
@@ -326,7 +334,7 @@ def test_crash_unknown_bill_api_failure_telegram_retry_and_backup_restore(tmp_pa
             assert api.receipts[0]["chat_id"] == "102"
             assert "Резюме на русском недоступно" in api.receipts[0]["text"]
             assert "Synthetic unfinished request" not in api.receipts[0]["text"]
-            assert cid in api.receipts[0]["text"]
+            assert queued_report(store, cid) == api.receipts[0]["text"]
             assert store.transcript(cid)[0]["text"] == "Synthetic unfinished request"
             assert store.db.execute("SELECT closed FROM budget_reservations").fetchone()[0] == 0
             Ledger(store, family.monthly_budget_eur).reconcile(cid, Decimal("0.25"))
@@ -396,7 +404,7 @@ def test_ambiguous_telegram_success_retries_same_report_not_a_new_destination(tm
             api = CapturedTelegram()
             await DeliveryWorker(store, family, api).process_one(now=20)
             assert api.receipts == lost.receipts
-            assert call.cid in api.receipts[0]["text"]
+            assert queued_report(store, call.cid) == api.receipts[0]["text"]
             assert store.counts()["delivery_pending"] == 0
 
     asyncio.run(scenario())
@@ -523,11 +531,11 @@ def test_long_generated_report_keeps_limit_warning_route_and_status_after_restar
             assert "transcript_truncated" in result["uncertainties"]
             assert "часть текста" in result["report"]
             assert "со слов звонящего" in result["report"]
-            assert "лимит времени" in result["report"]
+            assert "Лимит времени." in result["report"]
             assert LABELS["callback"] + ":" in result["report"]
             assert "Ж" * 1000 in result["report"]
             assert "…" in result["report"]
-            assert cid in result["report"] and len(result["report"]) <= 4000
+            assert cid not in result["report"] and len(result["report"]) <= 4000
             assert sum(len(r["text"]) for r in store.transcript(cid)) == 80000
 
     asyncio.run(scenario())

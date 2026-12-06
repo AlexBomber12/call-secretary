@@ -43,7 +43,7 @@ def test_offline_fallback_labels_original_language_and_never_guesses_name():
     assert "summary_unavailable_original_text" in summary["uncertainties"]
 
 
-def test_report_always_preserves_call_id_when_fields_are_very_verbose():
+def test_verbose_report_fits_telegram_without_internal_id_or_routine_status():
     family = load_family(Path("config/family.example.yaml"))
     summary = fallback([])
     for field in ["caller_name", "organization", "purpose", "callback", "next_step"]:
@@ -61,7 +61,7 @@ def test_report_always_preserves_call_id_when_fields_are_very_verbose():
         family.timezone,
     )
     assert len(report) < 4096
-    assert report.endswith("ID: stable-id")
+    assert "stable-id" not in report and "Статус" not in report
 
 
 def test_summary_waits_for_recipient_destination_instead_of_losing_delivery(tmp_path):

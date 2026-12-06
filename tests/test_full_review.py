@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from report_helpers import queued_report
 from test_audio_edges import Stream
 from test_summaries import Provider
 from test_telegram import API
@@ -96,7 +97,7 @@ def test_temporarily_disabled_delivery_resumes_but_revoked_delivery_does_not(
             if revoke:
                 assert api.sent == []
             else:
-                assert len(api.sent) == 1 and cid in api.sent[0]["text"]
+                assert len(api.sent) == 1 and queued_report(store, cid) == api.sent[0]["text"]
                 assert api.sent[0]["chat_id"] == "101"
 
     asyncio.run(scenario())

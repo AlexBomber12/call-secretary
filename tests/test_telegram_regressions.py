@@ -2,6 +2,7 @@ import asyncio
 from dataclasses import replace
 
 import pytest
+from report_helpers import queued_report
 from test_telegram import API
 
 from call_secretary.calls import simulate
@@ -39,7 +40,7 @@ def test_unbind_revokes_ungenerated_reports_including_active_calls(tmp_path, fam
             await SummaryWorker(store, family).process_one()
             await DeliveryWorker(store, family, api).process_one()
             assert len(api.sent) == 1 and api.sent[0]["chat_id"] == "102"
-            assert new in api.sent[0]["text"] and cid not in api.sent[0]["text"]
+            assert queued_report(store, new) == api.sent[0]["text"] and cid != new
 
     asyncio.run(scenario())
 
@@ -63,7 +64,7 @@ def test_reenabled_invitation_binding_releases_waiting_reports_after_restart(tmp
             api = API()
             assert await DeliveryWorker(store, family, api).process_one()
             assert len(api.sent) == 1 and api.sent[0]["chat_id"] == "101"
-            assert cid in api.sent[0]["text"]
+            assert queued_report(store, cid) == api.sent[0]["text"]
 
     asyncio.run(scenario())
 
@@ -89,7 +90,7 @@ def test_removed_profile_cannot_stop_other_deliveries_or_claim_an_old_invite(tmp
             new = await simulate(store, current, "member_c", "new private message")
             await SummaryWorker(store, current).process_one()
             assert await worker.process_one()
-            assert len(api.sent) == 1 and new in api.sent[0]["text"]
+            assert len(api.sent) == 1 and queued_report(store, new) == api.sent[0]["text"]
             assert cid not in api.sent[0]["text"]
 
     asyncio.run(scenario())
@@ -115,6 +116,6 @@ def test_yaml_import_releases_waiting_reports_and_refreshes_enablement(tmp_path,
             assert destination(store, enabled.profiles[0]) == "101"
             api = API()
             assert await DeliveryWorker(store, enabled, api).process_one()
-            assert len(api.sent) == 1 and cid in api.sent[0]["text"]
+            assert len(api.sent) == 1 and queued_report(store, cid) == api.sent[0]["text"]
 
     asyncio.run(scenario())

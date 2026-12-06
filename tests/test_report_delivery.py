@@ -3,6 +3,7 @@ import json
 from dataclasses import replace
 
 import pytest
+from report_helpers import queued_report
 from test_summaries import Provider
 
 from call_secretary import telegram
@@ -57,7 +58,7 @@ def test_private_report_is_a_narrative_with_the_confirmed_details_and_two_number
             api = CapturedTelegram()
             assert await DeliveryWorker(store, family, api).process_one()
             result = api.receipts[0]
-            assert result["chat_id"] == "101" and call.cid in result["text"]
+            assert result["chat_id"] == "101" and queued_report(store, call.cid) == result["text"]
             assert narrative in result["text"]
             assert name in result["text"]
             assert "Номер звонящего: +39000000123" in result["text"]
@@ -180,7 +181,7 @@ def test_operator_alert_is_content_free_and_keeps_its_original_chat(
             row = store.db.execute("SELECT * FROM outbox").fetchone()
             assert row["chat_id"] == "9001" and row["call_id"] == call.cid
             report = row["text"]
-            assert call.cid in report
+            assert call.cid not in report
             assert ("оспорен" if disputed else "не определён") in report
             assert "Sensitive" not in report and "+39000000123" not in report
 
@@ -223,7 +224,7 @@ def test_report_keeps_callback_only_urgent_legacy_and_multibyte_narrative(family
     assert "Сообщение не оставлено" not in report
     assert "Номер звонящего: Неизвестно" in report
     assert len(report.encode("utf-16-le")) <= 4000 * 2
-    assert report.endswith("ID: synthetic")
+    assert "ID: synthetic" not in report
 
 
 def test_paid_result_with_no_facts_keeps_available_original_words(tmp_path, family, rates):
