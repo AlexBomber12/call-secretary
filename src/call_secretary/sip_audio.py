@@ -16,7 +16,10 @@ class SipAudio:
         self.output_state: Any = None
 
     async def read(self) -> bytes:
-        header = await self.reader.readexactly(3)
+        kind = await self.reader.read(1)
+        if not kind:
+            return b""
+        header = kind + await self.reader.readexactly(2)
         size = int.from_bytes(header[1:], "big")
         if header == bytes(3):
             return b""

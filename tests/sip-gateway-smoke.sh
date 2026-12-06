@@ -19,13 +19,14 @@ container=$(docker run -d --network none --read-only --cap-drop ALL \
   --tmpfs /var/log/asterisk --tmpfs /var/spool/asterisk --tmpfs /tmp \
   -v "$tmp/account.json:/run/secrets/vodafone.json:ro" call-secretary-gateway-ci)
 for _ in {1..30}; do
-  if docker exec "$container" asterisk -rx 'core waitfullybooted' 2>/dev/null | grep -q 'fully booted'; then break; fi
+  if grep -q Running <<<"$(docker exec "$container" asterisk -rx 'module show like app_audiosocket.so' 2>/dev/null)"; then break; fi
   sleep 1
 done
 cli() { docker exec "$container" asterisk -rx "$1"; }
-cli 'pjsip show registrations' | grep -q 'provider-registration'
-cli 'pjsip show endpoint provider' | grep -q 'incoming'
-cli 'dialplan show secretary@incoming' | grep -q 'AudioSocket'
-cli 'module show like app_audiosocket.so' | grep -q Running
-cli 'module show like func_uuid.so' | grep -q Running
+grep -q 'provider-registration' <<<"$(cli 'pjsip show registrations')"
+grep -q 'incoming' <<<"$(cli 'pjsip show endpoint provider')"
+grep -q 'AudioSocket' <<<"$(cli 'dialplan show secretary@incoming')"
+grep -q 'Running' <<<"$(cli 'module show like app_audiosocket.so')"
+grep -q 'Running' <<<"$(cli 'module show like func_uuid.so')"
 
+grep -q 'Running' <<<"$(cli 'module show like res_agi.so')"

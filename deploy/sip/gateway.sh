@@ -10,6 +10,7 @@ line=$(jq -r '.line' "$secret")
 realm=ims.vodafone.it
 auth="$line@$realm"
 digest=$({ printf '%s:%s:' "$auth" "$realm"; jq -jr '.password' "$secret"; } | md5sum | cut -d' ' -f1)
+printf '[options]\nverbose=0\ndebug=0\n' >asterisk.conf
 cat >pjsip.conf <<EOF
 [global]
 type=global
@@ -62,8 +63,11 @@ EOF
 cat >extensions.conf <<'EOF'
 [incoming]
 exten => secretary,1,Set(TIMEOUT(absolute)=600)
- same => n,Answer()
- same => n,AudioSocket(${UUID()},127.0.0.1:9092)
+ same => n,Set(MEDIA_ID=${UUID()})
+ same => n,GotoIf($["${CALLERID(num-pres):0:5}"!="allow"]?answer)
+ same => n,AGI(agi://127.0.0.1:9092/${MEDIA_ID}/${FILTER(0-9+,${CALLERID(num)})})
+ same => n(answer),Answer()
+ same => n,AudioSocket(${MEDIA_ID},127.0.0.1:9092)
  same => n,Hangup()
 EOF
 
@@ -90,6 +94,11 @@ load=codec_alaw.so
 load=codec_ulaw.so
 load=func_timeout.so
 load=func_uuid.so
+load=func_callerid.so
+load=func_strings.so
+load=res_speech.so
+load=res_agi.so
+load=res_resolver_unbound.so
 load=res_audiosocket.so
 load=app_audiosocket.so
 EOF

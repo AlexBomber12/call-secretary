@@ -35,14 +35,14 @@ def test_sip_audio_duplex():
         await endpoint.write(b"")
         await endpoint.interrupt()
         assert await endpoint.read() == b""
+        reader.feed_eof()
+        assert await endpoint.read() == b""
         await endpoint.close()
 
     asyncio.run(run())
 
 
-@pytest.mark.parametrize(
-    "data", [b"", b"\x10", b"\x10\xff\xff", b"\xff\x00\x01\x01", b"\x10\x00\x01x"]
-)
+@pytest.mark.parametrize("data", [b"\x10", b"\x10\xff\xff", b"\xff\x00\x01\x01", b"\x10\x00\x01x"])
 def test_sip_audio_rejects_malformed_frames(data):
     async def run():
         r = asyncio.StreamReader()

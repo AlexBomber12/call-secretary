@@ -341,11 +341,15 @@ def test_finish_waits_bounded_time_for_missing_transcription(rates):
 
 
 @pytest.mark.parametrize("report", ["completed", "failed", "missing"])
-def test_disconnection_waits_only_for_known_committed_transcripts(rates, report):
+@pytest.mark.parametrize("audio_eof", [True, False])
+def test_disconnection_waits_only_for_known_committed_transcripts(rates, report, audio_eof):
     class InterruptSignal(Endpoint):
         def __init__(self):
             super().__init__()
             self.stopped = asyncio.Event()
+
+        async def read(self):
+            return b""
 
         async def interrupt(self):
             self.stopped.set()
@@ -357,7 +361,9 @@ def test_disconnection_waits_only_for_known_committed_transcripts(rates, report)
         voice.transcription_grace = 0.05
         await voice.handle({"type": "input_audio_buffer.committed", "item_id": "wanted"})
         sent = list(socket.sent)
-        draining = asyncio.create_task(voice.drain_after_disconnect())
+        draining = asyncio.create_task(
+            voice._capture() if audio_eof else voice.drain_after_disconnect()
+        )
         await asyncio.wait_for(endpoint.stopped.wait(), 0.5)
         await voice.close_soon()
         await voice.send({"type": "input_audio_buffer.append", "audio": "AAA="})

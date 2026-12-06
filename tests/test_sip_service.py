@@ -44,7 +44,7 @@ def test_sip_cli_only_serves_valid_calls(settings, monkeypatch):
         async def handle(s, selected, incoming, open_audio):
             assert selected is None and s is settings and incoming.ingress_id == "vodafone-sip"
             assert isinstance(await open_audio(), SipAudio)
-            accepted.append(True)
+            accepted.append(incoming.caller_number)
             started.set()
             await end.wait()
 
@@ -59,11 +59,16 @@ def test_sip_cli_only_serves_valid_calls(settings, monkeypatch):
                 await feed(b"bad")
                 await feed(b"")
                 packet = b"\x01\x00\x10" + bytes(16)
+                await feed(b"agi_network: yes\nagi_network_script: bad\n\n")
+                prefix = b"agi_network: yes\nagi_network_script: "
+                key = b"00000000-0000-0000-0000-000000000000"
+                await feed(prefix + key + b"/+12025550123\nagi_callerid: ignored\n\n")
                 first = asyncio.create_task(feed(packet))
                 await started.wait()
                 await feed(packet)
                 end.set()
                 await first
+                await feed(packet)
 
         monkeypatch.setattr(sip, "run_audio_call", handle)
         return Server()
@@ -71,7 +76,7 @@ def test_sip_cli_only_serves_valid_calls(settings, monkeypatch):
     monkeypatch.setattr(asyncio, "start_unix_server", serve, raising=False)
     monkeypatch.setattr(cli.Settings, "load", lambda *a: settings)
     assert cli.main(["sip-run"]) == 0
-    assert accepted == [True]
+    assert accepted == ["+12025550123", None]
     monkeypatch.delattr(asyncio, "start_unix_server")
     with pytest.raises(ConfigError, match="Linux"):
         asyncio.run(sip.run_sip(settings))
