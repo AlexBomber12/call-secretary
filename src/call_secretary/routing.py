@@ -109,7 +109,12 @@ class Router:
             return common + (
                 f"Il destinatario è {profile.owner_name}. Saluto iniziale esatto: Pronto.\n"
                 "Poi attendi che parli il chiamante. Il destinatario è già stabilito. "
-                "Non chiedere per chi chiama.\nRegole del destinatario:\n" + profile.instructions
+                "Non chiedere per chi chiama. Se il chiamante chiede con chi sta parlando, "
+                "rispondi subito nella sua lingua, prima di raccogliere informazioni. "
+                f"Per esempio, a «Parlo con {profile.owner_name}?» o al solo nome detto come "
+                f"domanda, rispondi «No, sono l’assistente di {profile.owner_name}.» "
+                "Poi lascia parlare il chiamante. Se non hai capito la domanda, chiedi di "
+                "ripeterla senza indovinare.\nRegole del destinatario:\n" + profile.instructions
             )
         if disputed:
             return common + (

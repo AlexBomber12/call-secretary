@@ -119,3 +119,15 @@ When a live phone call switches to the local fallback, the journal records the s
 The units use a dedicated account, 0700 state, 0077 umask, no core dumps, restricted writable paths, restart limits and `KillMode=control-group`. [systemd service lifecycle documentation](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html). Service restart does not reset USB or modify other services. Run reboot, update/rollback, permissions and failure acceptance on SERVER only after the modem arrives.
 
 Для подготовки контейнерного SIP-входа выполните [проверку сети SIP-контейнера](sip-container-network.md).
+
+### Проверка качества разговора
+
+Для разбора звонка используйте на SERVER локальный текст обеих сторон из
+`Store.transcript(call_id)`. Реплики упорядочены по времени и помечены ролью.
+Метка `interrupted` означает, что воспроизведение прервалось. Человек мог услышать
+только начало сгенерированной фразы. Текст хранится без автоматического удаления.
+
+При жалобе на повторные вопросы проверьте, как распознался первый вопрос и ответил
+ли на него секретарь в следующей реплике. При изменении инструкции перенесите в
+тест вымышленный пример такой ситуации. На контрольном звонке проверьте ответ на
+слух. Содержание реального разговора остаётся на SERVER.

@@ -76,6 +76,15 @@ def test_interview_instructions_ask_for_action_clarification_and_confirmation(fa
     assert "richieste serie o urgenti" in prompt
 
 
+def test_sip_answers_identity_questions_on_the_first_turn(family):
+    profile = replace(family.profiles[0], owner_name="Persona Test")
+    prompt = Router(family, fixed_line=True).instructions(profile)
+    assert "Saluto iniziale esatto: Pronto.\n" in prompt
+    assert "«Parlo con Persona Test?»" in prompt
+    assert "«No, sono l’assistente di Persona Test.»" in prompt
+    assert "subito" in prompt
+
+
 def test_disabled_profile_cannot_be_selected():
     family = family_with_routes()
     family = replace(family, profiles=(replace(family.profiles[0], enabled=False),))
