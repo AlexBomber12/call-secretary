@@ -63,7 +63,7 @@ services:
       - /var/spool/asterisk
       - /tmp
     healthcheck:
-      test: ["CMD-SHELL", "pgrep -x socat >/dev/null && asterisk -rx 'pjsip show registrations' | grep -Eq 'provider-registration/.*[[:space:]]Registered([[:space:]]|$$)'"]
+      test: ["CMD-SHELL", "pgrep -x socat >/dev/null && asterisk -rx 'core show channeltypes' | grep -Eq '^PJSIP[[:space:]]' && asterisk -rx 'pjsip show registrations' | grep -Eq 'provider-registration/.*[[:space:]]Registered([[:space:]]|$$)'"]
       interval: 10s
       timeout: 4s
       retries: 12
