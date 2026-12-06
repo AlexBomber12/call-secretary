@@ -1,0 +1,22 @@
+services:
+  sip-check:
+    image: busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - ./sip-network-check.sh:/check.sh:ro
+    environment:
+      SIP_PROXY: ${SIP_PROXY:?Set the outbound proxy hostname}
+      SIP_DNS: ${SIP_DNS:?Set the numeric IPv4 address of the external resolver}
+    entrypoint: ["/bin/sh", "/check.sh"]
+    networks:
+      vodafone:
+        ipv4_address: ${SIP_LAN_IP:?Set the reserved container IP}
+        mac_address: ${SIP_LAN_MAC:?Set the dedicated container MAC}
+
+networks:
+  vodafone:
+    name: ${SIP_DOCKER_NETWORK:?Set the existing Vodafone macvlan network name}
+    external: true
