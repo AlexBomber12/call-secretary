@@ -18,6 +18,7 @@ from call_secretary import health
 from call_secretary.budget import billing_status
 from call_secretary.config import ConfigError, Family, chat_id
 from call_secretary.http_io import json_body
+from call_secretary.routing import SIP_INGRESS, Incoming, Router
 from call_secretary.storage import OPERATOR_ALERT_PROFILE, Store
 
 
@@ -147,7 +148,7 @@ class Enrollment:
                 db.execute("DELETE FROM invitations WHERE profile_id=?", (pid,))
                 return False
             if db.execute(
-                "SELECT 1 FROM bindings WHERE profile_id=? OR chat_id=?", (pid, target)
+                "SELECT 1 FROM enrollment_chats WHERE profile_id=? OR chat_id=?", (pid, target)
             ).fetchone():
                 return False
             self._bind(db, pid, target)
@@ -177,7 +178,7 @@ class Enrollment:
         return (
             profile.telegram_chat_id is None
             and not db.execute(
-                "SELECT 1 FROM bindings WHERE profile_id=? OR chat_id=?", (pid, target)
+                "SELECT 1 FROM enrollment_chats WHERE profile_id=? OR chat_id=?", (pid, target)
             ).fetchone()
         )
 
@@ -242,6 +243,7 @@ class Enrollment:
                 "SELECT 'delivery_revoked:' || id,'1' FROM calls WHERE profile_id=?",
                 (profile_id,),
             )
+            db.execute("DELETE FROM sip_report_members WHERE profile_id=?", (profile_id,))
             db.execute("DELETE FROM bindings WHERE profile_id=?", (profile_id,))
             self._delete_invitations(db, profile_id)
             db.execute(
@@ -259,7 +261,8 @@ class Enrollment:
         for profile in self.family.profiles:
             if profile.telegram_chat_id:
                 rows = db.execute(
-                    "SELECT profile_id,chat_id FROM bindings WHERE profile_id=? OR chat_id=?",
+                    "SELECT profile_id,chat_id FROM enrollment_chats "
+                    "WHERE (admin=1 AND profile_id=?) OR chat_id=?",
                     (profile.id, profile.telegram_chat_id),
                 ).fetchall()
                 if any(
@@ -284,12 +287,14 @@ class Enrollment:
                     "UPDATE bindings SET enabled=? WHERE profile_id=?", (int(p.enabled), p.id)
                 )
                 db.execute(
-                    "UPDATE outbox SET chat_id=(SELECT chat_id FROM bindings WHERE profile_id=?),"
+                    "UPDATE outbox SET chat_id=(SELECT chat_id FROM call_delivery_bindings "
+                    "WHERE call_id=outbox.call_id),"
                     "state='pending',not_before=0 WHERE profile_id=? "
                     "AND state='waiting_destination' AND EXISTS "
-                    "(SELECT 1 FROM bindings WHERE profile_id=? AND enabled=1 "
-                    "AND (outbox.chat_id='' OR outbox.chat_id=bindings.chat_id))",
-                    (p.id, p.id, p.id),
+                    "(SELECT 1 FROM call_delivery_bindings b WHERE b.call_id=outbox.call_id "
+                    "AND b.enabled=1 AND b.chat_id IS NOT NULL "
+                    "AND (outbox.chat_id='' OR outbox.chat_id=b.chat_id))",
+                    (p.id,),
                 )
 
 
@@ -323,7 +328,8 @@ class DeliveryWorker:
                 return True
             with self.store.transaction() as db:
                 binding = db.execute(
-                    "SELECT * FROM bindings WHERE profile_id=?", (profile.id,)
+                    "SELECT * FROM call_delivery_bindings WHERE profile_id=? AND call_id=?",
+                    (profile.id, row["call_id"]),
                 ).fetchone()
             if not binding or binding["chat_id"] != row["chat_id"]:
                 self.store.retry_job("outbox", oid, token, 1, now=now, blocked=True)
@@ -364,10 +370,11 @@ class BotPoller:
     ):
         self.store, self.family, self.api = store, family, api
         self.owner_chat = chat_id(owner_chat, "Enrollment owner chat")
+        self.sip_profile = Router(family).incoming(Incoming(SIP_INGRESS)).profile
 
-    async def _reply(self, target: str, text: str) -> None:
+    async def _reply(self, target: str, text: str, **options: Any) -> None:
         try:
-            await self.api.request("sendMessage", {"chat_id": target, "text": text})
+            await self.api.request("sendMessage", {"chat_id": target, "text": text, **options})
         except TelegramError:
             pass  # Enrollment is durable even if the acknowledgement was lost.
 
@@ -438,7 +445,103 @@ class BotPoller:
             await self._reply(target, "Личный Telegram подтверждён.")
             await self._reply(approved, "Подключено. Здесь будут твои резюме звонков.")
 
-    async def _private_message(self, target: str, text: str) -> None:
+    def _sip_setup(
+        self, target: str, text: str, msg: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]] | None:
+        profile = self.sip_profile
+        if not profile or not self.owner_chat or profile.telegram_chat_id != self.owner_chat:
+            return None
+        accept = "Получать отчёты"
+        selecting = "users_shared" in msg
+        if text not in ("/start", accept) and not selecting:
+            return None
+        remove = {"remove_keyboard": True}
+        request_id = 73101
+        selector = {
+            "text": "Выбрать получателя",
+            "request_users": {"request_id": request_id, "user_is_bot": False, "max_quantity": 1},
+        }
+
+        def keyboard(button: dict[str, Any]) -> dict[str, Any]:
+            return {"keyboard": [[button]], "resize_keyboard": True, "one_time_keyboard": True}
+
+        with self.store.transaction() as db:
+            scope = (profile.id, self.owner_chat)
+            if not db.execute(
+                "SELECT 1 FROM bindings WHERE profile_id=? AND chat_id=? AND enabled=1", scope
+            ).fetchone():
+                return "Подключение сейчас недоступно.", remove
+            row = db.execute(
+                "SELECT * FROM sip_report_members WHERE profile_id=?", (profile.id,)
+            ).fetchone()
+            if row and row["owner_chat"] != self.owner_chat:
+                return "Подключение сейчас недоступно.", remove
+            if target == self.owner_chat:
+                if row and row["accepted"]:
+                    return (
+                        "Получатель подключён. Отчёты о новых звонках приходят в его личный чат.",
+                        remove,
+                    )
+                if selecting:
+                    shared = msg["users_shared"]
+                    users = shared.get("users") if isinstance(shared, dict) else None
+                    if (
+                        not isinstance(users, list)
+                        or len(users) != 1
+                        or not isinstance(users[0], dict)
+                        or shared.get("request_id") != request_id
+                        or "forward_origin" in msg
+                        or "forward_date" in msg
+                    ):
+                        return "Выберите один аккаунт кнопкой ниже.", keyboard(selector)
+                    candidate = users[0].get("user_id")
+                    if (
+                        type(candidate) is not int
+                        or candidate <= 0
+                        or db.execute(
+                            "SELECT 1 FROM enrollment_chats WHERE chat_id=?", (str(candidate),)
+                        ).fetchone()
+                    ):
+                        return "Выберите другой личный аккаунт.", keyboard(selector)
+                    db.execute(
+                        "INSERT INTO sip_report_members VALUES(?,?,?,0) ON CONFLICT(profile_id) "
+                        "DO UPDATE SET chat_id=excluded.chat_id",
+                        (*scope, str(candidate)),
+                    )
+                    return (
+                        "Аккаунт выбран. Передайте получателю имя этого бота. "
+                        "До подключения отчёты приходят вам.",
+                        keyboard(selector),
+                    )
+                return (
+                    f"Выберите, кто будет получать отчёты о звонках для {profile.owner_name}. "
+                    "До подключения отчёты приходят вам.",
+                    keyboard(selector),
+                )
+            if not row or target != row["chat_id"]:
+                return "Попросите владельца выбрать ваш аккаунт, затем нажмите /start.", remove
+            if row["accepted"]:
+                return "Подключено. Отчёты о новых звонках приходят сюда.", remove
+            if text == accept:
+                if db.execute(
+                    "SELECT 1 FROM enrollment_chats WHERE chat_id=?", (target,)
+                ).fetchone():
+                    return "Этот чат уже подключён к другому профилю.", remove
+                db.execute(
+                    "UPDATE sip_report_members SET accepted=1 WHERE profile_id=?", (profile.id,)
+                )
+                return "Подключено. После следующего звонка отчёт придёт сюда.", remove
+            return (
+                "Хотите получать отчёты секретаря? После подключения отчёты "
+                "о новых звонках будут приходить только вам.",
+                keyboard({"text": accept}),
+            )
+
+    async def _private_message(self, target: str, text: str, msg: dict[str, Any]) -> None:
+        setup = self._sip_setup(target, text, msg)
+        if setup:
+            await self._reply(target, setup[0], reply_markup=setup[1])
+            return
         parts = text.split(maxsplit=1)
         if not parts:
             return
@@ -479,7 +582,7 @@ class BotPoller:
                 and author.get("id") == chat["id"]
             )
             if private and isinstance(text, str):
-                await self._private_message(str(chat["id"]), text)
+                await self._private_message(str(chat["id"]), text, msg)
             offset = uid + 1
             with self.store.transaction() as db:
                 db.execute(
