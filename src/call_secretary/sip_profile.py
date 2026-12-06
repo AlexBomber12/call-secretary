@@ -31,11 +31,10 @@ def configure_recipient(
             profile.get("telegram_chat_id"), "Recipient"
         ) not in (None, owner):
             raise ConfigError("Owner profile is disabled or configured for a different chat")
-    elif pid == "sip_recipient":
+    else:
+        # A verified enrollment can outlive its entry in the source YAML.
         profile = {"id": pid}
         data["profiles"].append(profile)
-    else:
-        raise ConfigError("Owner enrollment references a profile absent from the source family")
     profile.update(
         owner_name=name,
         recipient_aliases=[name],

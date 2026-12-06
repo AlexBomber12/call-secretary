@@ -47,6 +47,8 @@ if not name.strip() or len(name) > 80:
     raise SystemExit("Invalid display name.")
 data = yaml.safe_load(source.read_text())
 binding = None
+# Only a previously installed overlay can own unfinished SIP calls on restart.
+owned_ingress = "vodafone-sip" if (root / "sip-family.yaml").exists() else None
 db = cfg.state_dir / "secretary.sqlite3"
 if db.exists():
     with Store(cfg.state_dir, mode="live") as store:
@@ -57,13 +59,14 @@ if db.exists():
             ).fetchone()
             binding = tuple(row) if row is not None else None
             if con.execute(
-                "SELECT 1 FROM calls WHERE ended IS NULL AND ingress_id!=?", ("vodafone-sip",)
+                "SELECT 1 FROM calls WHERE ended IS NULL AND ingress_id IS NOT ?", (owned_ingress,)
             ).fetchone():
                 raise SystemExit("Existing unrelated active call requires operator review.")
             for table in ("summary_jobs", "outbox"):
                 if con.execute(
                     f"SELECT 1 FROM {table} JOIN calls ON calls.id={table}.call_id "
-                    f"WHERE {table}.state!='complete' AND calls.ingress_id!='vodafone-sip' LIMIT 1"
+                    f"WHERE {table}.state!='complete' AND calls.ingress_id IS NOT ? LIMIT 1",
+                    (owned_ingress,),
                 ).fetchone():
                     raise SystemExit("Existing unrelated reports require operator review.")
 configure_recipient(data, name, owner, binding)
