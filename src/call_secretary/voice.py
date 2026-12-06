@@ -19,6 +19,7 @@ from call_secretary.routing import REPORT_RECIPIENT_CONFLICT
 
 TRANSCRIPTION_DONE = "conversation.item.input_audio_transcription.completed"
 TRANSCRIPTION_FAILED = "conversation.item.input_audio_transcription.failed"
+ASSISTANT_TRANSCRIPT_DONE = "response.output_audio_transcript.done"
 
 
 class VoiceError(RuntimeError):
@@ -156,6 +157,7 @@ class Realtime:
         self.committed_items: set[str] = set()
         self.transcribed_items: set[str] = set()
         self.failed_transcriptions: set[str] = set()
+        self.pending_assistant_transcripts: set[str] = set()
         self._transcription_changed = asyncio.Event()
         self.seen_responses: set[str] = set()
         self.finish_event = asyncio.Event()
@@ -224,7 +226,10 @@ class Realtime:
     async def _wait_for_transcriptions(self) -> None:
         with suppress(TimeoutError):
             async with asyncio.timeout(self.transcription_grace):
-                while self.committed_items - self.transcribed_items - self.failed_transcriptions:
+                while (
+                    self.committed_items - self.transcribed_items - self.failed_transcriptions
+                    or self.pending_assistant_transcripts
+                ):
                     self._transcription_changed.clear()
                     await self._transcription_changed.wait()
 
@@ -233,12 +238,26 @@ class Realtime:
             self._finish_task.cancel()
             self._finish_task = None
 
+    async def _interrupt_playback(self) -> list[tuple[str, int]]:
+        current_item = self.playback.current_item
+        still_generating = (
+            current_item is not None
+            and self.active_response_id is not None
+            and self._audio_responses.get(current_item) == self.active_response_id
+        )
+        return await self.playback.interrupt(still_generating=still_generating)
+
     async def drain_after_disconnect(self) -> None:
         self.disconnected = True
         self._cancel_finish()
         if self.ready:
             try:
-                await asyncio.wait_for(self.playback.interrupt(), self.cleanup_timeout)
+                interrupted = await asyncio.wait_for(
+                    self._interrupt_playback(), self.cleanup_timeout
+                )
+                for iid, _ in interrupted:
+                    self.interrupted_items.add(iid)
+                    await self.hooks.interrupted(iid)
                 self.playback_stopped = True
             except TimeoutError:
                 raise VoiceError("Audio cleanup timed out") from None
@@ -288,6 +307,7 @@ class Realtime:
             "response.done",
             TRANSCRIPTION_DONE,
             TRANSCRIPTION_FAILED,
+            ASSISTANT_TRANSCRIPT_DONE,
         }:
             return
         if kind == "error":
@@ -321,13 +341,7 @@ class Realtime:
             self._cancel_finish()
             item_id = str(event.get("item_id", ""))
             self.item_times.setdefault(item_id, time.time())
-            current_item = self.playback.current_item
-            still_generating = (
-                current_item is not None
-                and self.active_response_id is not None
-                and self._audio_responses.get(current_item) == self.active_response_id
-            )
-            interrupted = await self.playback.interrupt(still_generating=still_generating)
+            interrupted = await self._interrupt_playback()
             for iid, duration in interrupted:
                 self.interrupted_items.add(iid)
                 self.discarded_items.add(iid)
@@ -349,6 +363,7 @@ class Realtime:
                 await self.request_response()
         elif kind == "response.output_audio.delta":
             iid = str(event["item_id"])
+            self.pending_assistant_transcripts.add(iid)
             response_id = event.get("response_id")
             if isinstance(response_id, str):
                 self._audio_responses[iid] = response_id
@@ -376,9 +391,14 @@ class Realtime:
             if iid in self.committed_items:
                 self.failed_transcriptions.add(iid)
                 self._transcription_changed.set()
-        elif kind in {TRANSCRIPTION_DONE, "response.output_audio_transcript.done"}:
+        elif kind in {TRANSCRIPTION_DONE, ASSISTANT_TRANSCRIPT_DONE}:
             iid = str(event["item_id"])
-            if self.disconnected and iid not in self.committed_items:
+            known = (
+                self.committed_items
+                if kind == TRANSCRIPTION_DONE
+                else self.pending_assistant_transcripts
+            )
+            if self.disconnected and iid not in known:
                 return
             text = event.get("transcript", "")
             if not isinstance(text, str) or len(text) > 16000:
@@ -393,7 +413,9 @@ class Realtime:
                 )
             if kind == TRANSCRIPTION_DONE:
                 self.transcribed_items.add(iid)
-                self._transcription_changed.set()
+            else:
+                self.pending_assistant_transcripts.discard(iid)
+            self._transcription_changed.set()
         elif kind == "response.done":
             response = event["response"]
             rid = str(response["id"])

@@ -398,6 +398,48 @@ def test_disconnection_waits_only_for_known_committed_transcripts(rates, report,
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("between_chunks", [False, True])
+def test_hangup_preserves_late_agent_transcript_for_audio_already_received(rates, between_chunks):
+    class Stopped(Endpoint):
+        async def interrupt(self):
+            stopped.set()
+
+    async def scenario():
+        hooks = Hooks()
+        voice = Realtime(Socket(), Stopped(), hooks, rates, "p", [], "v")
+        voice.ready = True
+        await voice.handle({"type": "response.created", "response": {"id": "answer"}})
+        await voice.handle(
+            {
+                "type": "response.output_audio.delta",
+                "item_id": "turn",
+                "response_id": "answer",
+                "delta": "AAA=",
+            }
+        )
+        if between_chunks:
+            player = asyncio.create_task(voice.playback.run())
+            await asyncio.wait_for(voice.playback.queue.join(), 0.5)
+            player.cancel()
+            await asyncio.gather(player, return_exceptions=True)
+        drain = asyncio.create_task(voice.drain_after_disconnect())
+        await asyncio.wait_for(stopped.wait(), 0.5)
+        assert not drain.done()
+        for item in ("unrelated", "turn"):
+            await voice.handle(
+                {
+                    "type": "response.output_audio_transcript.done",
+                    "item_id": item,
+                    "transcript": "Hello.",
+                }
+            )
+        await asyncio.wait_for(drain, 0.5)
+        assert [row[:4] for row in hooks.texts] == [("turn", "assistant", "Hello.", True)]
+
+    stopped = asyncio.Event()
+    asyncio.run(scenario())
+
+
 def test_disconnection_before_handshake_does_not_access_playback_and_drops_capture(rates):
     class Audio(Endpoint):
         async def read(self):
