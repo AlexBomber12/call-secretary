@@ -82,6 +82,7 @@ else
   ln -- "$stage" "$target"
 fi
 install -d -m 0770 -o call-secretary -g call-secretary /var/lib/call-secretary-sip/media
-"${compose[@]}" up -d --build --wait --wait-timeout 180
+"${compose[@]}" build agent gateway
+"${compose[@]}" up -d --no-build --pull never --wait --wait-timeout 180
 echo "SIP gateway registered. Place a direct call to the landline."
 
