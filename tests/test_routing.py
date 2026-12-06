@@ -85,6 +85,15 @@ def test_sip_answers_identity_questions_on_the_first_turn(family):
     assert "subito" in prompt
 
 
+def test_dedicated_line_can_relay_a_message_and_says_goodbye(family):
+    profile = replace(family.profiles[0], owner_name="Persona Test")
+    prompt = Router(family, fixed_line=True).instructions(profile)
+    assert "farò avere il messaggio a Persona Test" in prompt
+    assert "«Grazie»" in prompt and "«Arrivederci»" in prompt
+    assert "prima di usare finish_call" in prompt
+    assert "già ricevuto o letto" in prompt
+
+
 def test_disabled_profile_cannot_be_selected():
     family = family_with_routes()
     family = replace(family, profiles=(replace(family.profiles[0], enabled=False),))
