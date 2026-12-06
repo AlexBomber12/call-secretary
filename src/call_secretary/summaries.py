@@ -112,8 +112,8 @@ def fallback(transcript: list[dict[str, Any]]) -> dict[str, Any]:
 
 LABELS = {
     "recipient": "Звонок для",
-    "time": "Время",
-    "network": "Номер сети",
+    "time": "Время звонка (местное)",
+    "network": "Номер звонящего",
     "unknown": "Неизвестно",
     "original": "Резюме на русском недоступно. Распознанный текст сохранён локально.",
     "selected": "Адресат выбран со слов звонящего.",
@@ -149,7 +149,7 @@ def call_timestamp(call: dict[str, Any], timezone: str) -> str:
     return (
         datetime.fromtimestamp(call["started"], UTC)
         .astimezone(ZoneInfo(timezone))
-        .isoformat(timespec="seconds")
+        .strftime("%d.%m.%Y в %H:%M")
     )
 
 
@@ -469,7 +469,8 @@ class SummaryWorker:
                 )
                 operator_alert = (
                     self.operator_chat,
-                    f"{label}\nВремя: {call_timestamp(call, self.family.timezone)}\nID: {cid}",
+                    f"{label}\n{LABELS['time']}: {call_timestamp(call, self.family.timezone)}\n"
+                    f"ID: {cid}",
                 )
             self.store.complete_summary(
                 cid,

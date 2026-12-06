@@ -11,7 +11,20 @@ from call_secretary.budget import Ledger, RateCard
 from call_secretary.calls import simulate
 from call_secretary.config import load_family
 from call_secretary.storage import Store
-from call_secretary.summaries import SummaryError, SummaryWorker, fallback, render, validate_summary
+from call_secretary.summaries import (
+    SummaryError,
+    SummaryWorker,
+    call_timestamp,
+    fallback,
+    render,
+    validate_summary,
+)
+
+
+@pytest.mark.parametrize(("month", "hour"), [(12, "02"), (7, "03")])
+def test_report_uses_readable_local_start_time(month, hour):
+    start = datetime(2026, month, 6, 1, 45, 43, tzinfo=UTC).timestamp()
+    assert call_timestamp({"started": start}, "Europe/Rome") == f"06.{month:02}.2026 в {hour}:45"
 
 
 def test_schema_rejects_invented_fields_and_invalid_urgency():

@@ -60,7 +60,7 @@ def test_private_report_is_a_narrative_with_the_confirmed_details_and_two_number
             assert result["chat_id"] == "101" and call.cid in result["text"]
             assert narrative in result["text"]
             assert name in result["text"]
-            assert "Номер сети: +39000000123" in result["text"]
+            assert "Номер звонящего: +39000000123" in result["text"]
             assert "Контакт со слов звонящего: +39000000127" in result["text"]
             assert "Вопрос:" not in result["text"] and "Ответ:" not in result["text"]
 
@@ -221,7 +221,7 @@ def test_report_keeps_callback_only_urgent_legacy_and_multibyte_narrative(family
     )
     assert expect in report
     assert "Сообщение не оставлено" not in report
-    assert "Номер сети: Неизвестно" in report
+    assert "Номер звонящего: Неизвестно" in report
     assert len(report.encode("utf-16-le")) <= 4000 * 2
     assert report.endswith("ID: synthetic")
 
