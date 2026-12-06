@@ -238,13 +238,22 @@ class Realtime:
             self._finish_task.cancel()
             self._finish_task = None
 
+    async def _interrupt_playback(self) -> list[tuple[str, int]]:
+        current_item = self.playback.current_item
+        still_generating = (
+            current_item is not None
+            and self.active_response_id is not None
+            and self._audio_responses.get(current_item) == self.active_response_id
+        )
+        return await self.playback.interrupt(still_generating=still_generating)
+
     async def drain_after_disconnect(self) -> None:
         self.disconnected = True
         self._cancel_finish()
         if self.ready:
             try:
                 interrupted = await asyncio.wait_for(
-                    self.playback.interrupt(), self.cleanup_timeout
+                    self._interrupt_playback(), self.cleanup_timeout
                 )
                 for iid, _ in interrupted:
                     self.interrupted_items.add(iid)
@@ -332,13 +341,7 @@ class Realtime:
             self._cancel_finish()
             item_id = str(event.get("item_id", ""))
             self.item_times.setdefault(item_id, time.time())
-            current_item = self.playback.current_item
-            still_generating = (
-                current_item is not None
-                and self.active_response_id is not None
-                and self._audio_responses.get(current_item) == self.active_response_id
-            )
-            interrupted = await self.playback.interrupt(still_generating=still_generating)
+            interrupted = await self._interrupt_playback()
             for iid, duration in interrupted:
                 self.interrupted_items.add(iid)
                 self.discarded_items.add(iid)
