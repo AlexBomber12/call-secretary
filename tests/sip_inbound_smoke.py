@@ -18,7 +18,10 @@ async def inbound(media_path):
             elif prefix == b"\x01\x00\x10":
                 await asyncio.wait_for(reader.readexactly(16), 5)
                 connected.set()
-                await release.wait()
+                while not release.is_set():
+                    writer.write(b"\x10\x01\x40" + bytes(320))
+                    await writer.drain()
+                    await asyncio.sleep(0.02)
         finally:
             writer.close()
             await writer.wait_closed()
@@ -49,7 +52,7 @@ async def inbound(media_path):
                     f"{method} {uri} SIP/2.0",
                     f"Via: SIP/2.0/UDP 127.0.0.2:{port};branch=z9hG4bK{uuid.uuid4().hex}",
                     "Max-Forwards: 8",
-                    "From: <sip:fixture@127.0.0.2>;tag=fixture",
+                    f"From: <sip:fixture@127.0.0.2>;tag={call_id[:10]}",
                     f"To: {to_header}",
                     f"Call-ID: {call_id}",
                     f"CSeq: 1 {method}",
@@ -72,6 +75,7 @@ async def inbound(media_path):
                 contact = re.search(r"(?im)^Contact:\s*<([^>]+)>", message)[1]
                 send("ACK", contact, to_header)
                 await connected.wait()
+            async with asyncio.timeout(12):
                 call_id = uuid.uuid4().hex
                 send("INVITE", target, to, offer)
                 while True:
