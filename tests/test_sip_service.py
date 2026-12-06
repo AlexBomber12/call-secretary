@@ -1,0 +1,77 @@
+import asyncio
+from dataclasses import replace
+
+import pytest
+
+from call_secretary import cli, sip
+from call_secretary.config import ConfigError, IngressRoute
+from call_secretary.sip_audio import SipAudio
+
+
+def test_sip_needs_verified_private_route(settings):
+    with pytest.raises(ConfigError, match="dedicated SIP route"):
+        asyncio.run(sip.run_sip(settings))
+
+
+def test_sip_cli_only_serves_valid_calls(settings, monkeypatch):
+    profile = replace(settings.family.profiles[0], telegram_chat_id="123")
+    family = replace(
+        settings.family,
+        profiles=(profile,),
+        routes=(IngressRoute("vodafone-sip", profile.id, None, True),),
+    )
+    settings = replace(settings, family=family)
+    accepted = []
+
+    class Writer:
+        def close(self):
+            self.closed = True
+
+        async def wait_closed(self):
+            assert self.closed
+
+    async def serve(handler, *, path):
+        async def feed(data):
+            reader = asyncio.StreamReader()
+            reader.feed_data(data)
+            reader.feed_eof()
+            writer = Writer()
+            await handler(reader, writer)
+            assert writer.closed
+
+        started, end = asyncio.Event(), asyncio.Event()
+
+        async def handle(s, selected, incoming, open_audio):
+            assert selected is None and s is settings and incoming.ingress_id == "vodafone-sip"
+            assert isinstance(await open_audio(), SipAudio)
+            accepted.append(True)
+            started.set()
+            await end.wait()
+
+        class Server:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                pass
+
+            async def serve_forever(self):
+                await feed(b"bad")
+                await feed(b"")
+                packet = b"\x01\x00\x10" + bytes(16)
+                first = asyncio.create_task(feed(packet))
+                await started.wait()
+                await feed(packet)
+                end.set()
+                await first
+
+        monkeypatch.setattr(sip, "run_audio_call", handle)
+        return Server()
+
+    monkeypatch.setattr(asyncio, "start_unix_server", serve, raising=False)
+    monkeypatch.setattr(cli.Settings, "load", lambda *a: settings)
+    assert cli.main(["sip-run"]) == 0
+    assert accepted == [True]
+    monkeypatch.delattr(asyncio, "start_unix_server")
+    with pytest.raises(ConfigError, match="Linux"):
+        asyncio.run(sip.run_sip(settings))

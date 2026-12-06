@@ -1,0 +1,80 @@
+name: call-secretary-sip
+x-agent: &agent
+  build:
+    context: ..
+    dockerfile: deploy/sip/agent.Dockerfile
+  image: call-secretary-agent:local
+  user: "${SECRETARY_UID:?}:${SECRETARY_GID:?}"
+  restart: unless-stopped
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  environment:
+    PYTHONDONTWRITEBYTECODE: "1"
+  networks: [server]
+  volumes:
+    - /etc/call-secretary/sip-family.yaml:/config/family.yaml:ro
+    - /etc/call-secretary/secretary.env:/config/secretary.env:ro
+    - /var/lib/call-secretary:/var/lib/call-secretary
+
+services:
+  agent:
+    <<: *agent
+    command: [sip-run]
+    volumes:
+      - /etc/call-secretary/sip-family.yaml:/config/family.yaml:ro
+      - /etc/call-secretary/secretary.env:/config/secretary.env:ro
+      - /var/lib/call-secretary:/var/lib/call-secretary
+      - /var/lib/call-secretary-sip/media:/run/call-secretary-media
+    healthcheck:
+      test: ["CMD-SHELL", "test -S /run/call-secretary-media/agent.sock"]
+      interval: 5s
+      timeout: 2s
+      retries: 5
+  reports:
+    <<: *agent
+    command: [worker]
+  gateway:
+    build:
+      context: ./sip
+      dockerfile: gateway.Dockerfile
+    restart: unless-stopped
+    init: true
+    depends_on:
+      agent:
+        condition: service_healthy
+    user: "0:${SECRETARY_GID:?}"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    ulimits:
+      core: 0
+    dns: [1.1.1.1]
+    volumes:
+      - /etc/call-secretary/sip/vodafone.json:/run/secrets/vodafone.json:ro
+      - /var/lib/call-secretary-sip/media:/run/call-secretary-media:ro
+    tmpfs:
+      - /etc/asterisk
+      - /run/asterisk
+      - /var/lib/asterisk
+      - /var/log/asterisk
+      - /var/spool/asterisk
+      - /tmp
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -x socat >/dev/null && asterisk -rx 'pjsip show registrations' | grep -Eq 'provider-registration/.*[[:space:]]Registered([[:space:]]|$$)'"]
+      interval: 10s
+      timeout: 4s
+      retries: 12
+    logging:
+      driver: none
+    networks:
+      vodafone:
+        ipv4_address: ${SIP_LAN_IP:?}
+        mac_address: ${SIP_LAN_MAC:?}
+networks:
+  server: {}
+  vodafone:
+    name: ${SIP_DOCKER_NETWORK:?}
+    external: true
+
