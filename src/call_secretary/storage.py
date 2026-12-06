@@ -14,6 +14,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from call_secretary.config import Profile
+
 RECIPIENT_DISPUTED = "recipient_disputed"
 OPERATOR_ALERT_PROFILE = ""  # Empty is not a valid family profile ID.
 
@@ -131,6 +133,29 @@ class Store:
                 elif version != 1:
                     raise StorageError("Unsupported database schema")
                 db.execute(TELEGRAM_ENROLLMENT)
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS sip_report_members (profile_id TEXT PRIMARY KEY, "
+                    "owner_chat TEXT NOT NULL, chat_id TEXT NOT NULL, accepted INTEGER NOT NULL)"
+                )
+                db.execute(
+                    "CREATE VIEW IF NOT EXISTS enrollment_chats AS "
+                    "SELECT profile_id,chat_id,1 AS admin FROM bindings UNION ALL "
+                    "SELECT profile_id,chat_id,0 FROM sip_report_members WHERE accepted=1"
+                )
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS sip_call_chats (call_id TEXT PRIMARY KEY "
+                    "REFERENCES calls(id) ON DELETE CASCADE, profile_id TEXT NOT NULL, "
+                    "owner_chat TEXT NOT NULL, chat_id TEXT NOT NULL)"
+                )
+                db.execute(
+                    "CREATE VIEW IF NOT EXISTS call_delivery_bindings AS "
+                    "SELECT c.id AS call_id,b.profile_id,b.enabled,"
+                    "CASE WHEN pin.call_id IS NULL THEN b.chat_id "
+                    "WHEN pin.owner_chat=b.chat_id AND pin.profile_id=b.profile_id "
+                    "THEN pin.chat_id END AS chat_id FROM calls c "
+                    "JOIN bindings b ON b.profile_id=c.profile_id "
+                    "LEFT JOIN sip_call_chats pin ON pin.call_id=c.id"
+                )
             enable_wal(self.db)
             self.db.execute("PRAGMA synchronous=FULL")
             if mode is not None:
@@ -188,6 +213,7 @@ class Store:
         *,
         now: float | None = None,
         single_active: bool = False,
+        sip_profile: Profile | None = None,
     ) -> str:
         cid = str(uuid.uuid4())
         with self.transaction() as db:
@@ -204,6 +230,12 @@ class Store:
                     time.time() if now is None else now,
                 ),
             )
+            if sip_profile is not None:
+                db.execute(
+                    "INSERT INTO sip_call_chats SELECT ?,profile_id,owner_chat,chat_id "
+                    "FROM sip_report_members WHERE profile_id=? AND owner_chat=? AND accepted=1",
+                    (cid, sip_profile.id, sip_profile.telegram_chat_id),
+                )
         return cid
 
     def call(self, cid: str) -> dict[str, Any]:
@@ -389,6 +421,12 @@ class Store:
                     ).fetchone()
                     is not None
                 )
+                pin = db.execute(
+                    "SELECT chat_id FROM sip_call_chats WHERE call_id=? AND profile_id=?",
+                    (cid, call["profile_id"]),
+                ).fetchone()
+                if pin:
+                    destination = pin["chat_id"]
                 outbox = (
                     call["profile_id"],
                     "" if revoked else (destination or ""),

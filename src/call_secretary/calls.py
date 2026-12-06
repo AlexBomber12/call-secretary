@@ -37,13 +37,14 @@ class CallController:
             raise ConfigError("Paid calls need reviewed pricing")
         if operator_profile and not family.profile(operator_profile).enabled:
             raise ConfigError("Selected profile is disabled")
+        resolution = self.router.incoming(incoming)
         self.cid = store.create_call(
             incoming.ingress_id,
             incoming.caller_number,
             incoming.original_called_number,
             single_active=True,
+            sip_profile=resolution.profile if self.router.fixed_line else None,
         )
-        resolution = self.router.incoming(incoming)
         if operator_profile:
             self.profile = family.profile(operator_profile)
             store.route_call(self.cid, self.profile.id, "operator_selected")

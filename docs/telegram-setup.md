@@ -4,6 +4,13 @@ Use one dedicated family bot; it can deliver private reports to all enrolled pro
 
 ## Enrollment through the private bot
 
+For a dedicated SIP line whose reports go to the owner, open the bot in a private chat,
+send `/start`, tap **Выбрать получателя**, and select the recipient’s Telegram account.
+Give the recipient the bot’s username. They open it, tap **Start**, then **Получать отчёты**.
+The owner receives reports for calls that started before confirmation. Only the selected
+recipient receives reports for calls that start afterwards. Opening the bot again shows
+the current status. The owner can correct the selection until the recipient confirms.
+
 Set `OWNER_TELEGRAM_CHAT_ID` in the private environment to the owner's existing, verified personal Telegram chat ID. Start the worker with the family profiles configured. The owner opens the bot and uses `/profiles` to see which profiles are connected. For a free profile, the owner sends `/invite <profile-id>` and forwards the resulting one-hour link privately to the intended recipient.
 
 The recipient opens the link and presses Start. The bot gives them an approval command. The recipient sends the command to the owner in their existing personal Telegram chat. The owner checks who sent it and pastes the command into their private chat with the bot. Both chats receive confirmation. A bare Start, an expired link, a group command or opening the link alone cannot activate the profile.
