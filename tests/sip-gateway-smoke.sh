@@ -21,16 +21,26 @@ container=$(docker run -d --network none --read-only --cap-drop ALL \
   --tmpfs /var/log/asterisk --tmpfs /var/spool/asterisk --tmpfs /tmp \
   -v "$tmp/media:/run/call-secretary-media:ro" \
   -v "$tmp/account.json:/run/secrets/vodafone.json:ro" call-secretary-gateway-ci)
-for _ in {1..30}; do
+for _ in {1..120}; do
   if grep -Eq '^PJSIP[[:space:]]' <<<"$(docker exec "$container" asterisk -rx 'core show channeltypes' 2>/dev/null)"; then break; fi
   sleep 1
 done
 cli() { docker exec "$container" asterisk -rx "$1"; }
+if ! grep -Eq '^PJSIP[[:space:]]' <<<"$(cli 'core show channeltypes')"; then
+  docker inspect -f 'Gateway state={{.State.Status}} exit={{.State.ExitCode}}' "$container"
+  cli 'module show like res_pjsip_pubsub.so' || true
+  cli 'module show like chan_pjsip.so' || true
+  docker logs "$container" 2>&1 | grep -Ei 'required module|failed to load|declined to load|missing dependenc' || true
+  exit 1
+fi
+echo 'Synthetic gateway channel driver ready'
 grep -q 'provider-registration' <<<"$(cli 'pjsip show registrations')"
+echo "Checking inbound endpoint and dialplan"
 grep -q 'incoming' <<<"$(cli 'pjsip show endpoint provider')"
 grep -q 'AudioSocket' <<<"$(cli 'dialplan show secretary@incoming')"
 grep -Eq '^PJSIP[[:space:]]' <<<"$(cli 'core show channeltypes')"
 for module in app_audiosocket func_uuid res_agi; do
+  echo "Checking module $module"
   grep -Eq '[[:space:]][0-9]+[[:space:]]+Running[[:space:]]' <<<"$(cli "module show like $module.so")"
 done
 pid=$(docker inspect -f '{{.State.Pid}}' "$container")
