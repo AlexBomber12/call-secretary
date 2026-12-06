@@ -3,6 +3,7 @@
 from typing import Any
 
 from call_secretary.config import ConfigError, chat_id
+from call_secretary.routing import SIP_INGRESS
 
 
 def configure_recipient(
@@ -10,7 +11,7 @@ def configure_recipient(
 ) -> None:
     rows = {p["id"]: p for p in data["profiles"]}
     routes = data.setdefault("ingress_routes", [])
-    if "sip_recipient" in rows or any(r["ingress_id"] == "vodafone-sip" for r in routes):
+    if "sip_recipient" in rows or any(r["ingress_id"] == SIP_INGRESS for r in routes):
         raise ConfigError("Dedicated SIP configuration already exists in the source family")
     explicit = next(
         (
@@ -46,4 +47,4 @@ def configure_recipient(
         enabled=True,
         telegram_chat_id=owner,
     )
-    routes.append({"ingress_id": "vodafone-sip", "profile_id": pid, "validated": True})
+    routes.append({"ingress_id": SIP_INGRESS, "profile_id": pid, "validated": True})

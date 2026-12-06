@@ -28,7 +28,7 @@ def test_sip_audio_duplex():
         reader = asyncio.StreamReader()
         writer = Writer()
         endpoint = SipAudio(reader, writer)
-        reader.feed_data(b"\x10\x01\x40" + bytes(320) + b"\x00\x00\x00")
+        reader.feed_data(b"\x03\x00\x011\x03\x00\x01#\x10\x01\x40" + bytes(320) + b"\x00\x00\x00")
         assert 950 <= len(await endpoint.read()) <= 960
         await endpoint.write(bytes(960))
         assert writer.data == b"\x10\x01\x40" + bytes(320)

@@ -13,7 +13,7 @@ trap cleanup EXIT
 mkdir "$tmp/media"
 printf '%s\n' '{"line":"+390000000","password":"fixture"}' >"$tmp/account.json"
 docker build -q -t call-secretary-gateway-ci -f deploy/sip/gateway.Dockerfile deploy/sip
-container=$(docker run -d --network none --read-only --cap-drop ALL \
+container=$(docker run -d --network none --hostname localhost --dns 127.0.0.1 --read-only --cap-drop ALL \
   --add-host sipproxy1.voip1.fixed.vodafone.it:127.0.0.2 \
   --add-host sipproxy2.voip1.fixed.vodafone.it:192.0.2.2 \
   --add-host voip1.fixed.vodafone.it:192.0.2.1 \

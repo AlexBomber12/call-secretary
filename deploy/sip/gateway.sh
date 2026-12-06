@@ -63,12 +63,14 @@ EOF
 cat >extensions.conf <<'EOF'
 [incoming]
 exten => secretary,1,Set(TIMEOUT(absolute)=600)
+ same => n,GotoIf($["${TRYLOCK(secretary_line)}"!="1"]?busy)
  same => n,Set(MEDIA_ID=${UUID()})
  same => n,GotoIf($["${CALLERID(num-pres):0:5}"!="allow"]?answer)
  same => n,AGI(agi://127.0.0.1:9092/${MEDIA_ID}/${FILTER(0-9+,${CALLERID(num)})})
  same => n(answer),Answer()
  same => n,AudioSocket(${MEDIA_ID},127.0.0.1:9092)
  same => n,Hangup()
+ same => n(busy),Busy(1)
 EOF
 
 cat >modules.conf <<'EOF'
@@ -94,6 +96,7 @@ require=chan_pjsip.so
 load=codec_alaw.so
 load=codec_ulaw.so
 load=func_timeout.so
+require=func_lock.so
 load=func_uuid.so
 load=func_callerid.so
 load=func_strings.so
