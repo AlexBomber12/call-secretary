@@ -38,7 +38,7 @@ async def run_sip(settings: Settings) -> None:
                         env = await reader.readuntil(b"\n\n")
                         match = re.match(
                             rb"_network: yes\nagi_network_script: ([0-9a-fA-F-]{36})/"
-                            rb"(\+[1-9][0-9]{5,14})\n",
+                            rb"(\+[1-9][0-9]{5,14}|[0-9]{6,15})\n",
                             env,
                         )
                         if match and len(callers) < 16:
