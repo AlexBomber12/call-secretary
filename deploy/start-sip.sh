@@ -24,12 +24,13 @@ compose=(docker compose -f "$root/deploy/compose.sip.yaml")
 stage=$(mktemp "$private/.sip-family.XXXXXXXX")
 trap 'rm -f -- "$stage"' EXIT
 # Build the private overlay without putting its contents in arguments or logs.
-sudo -u call-secretary "$python" - "$name" >"$stage" <<'PY'
+sudo -u call-secretary env PYTHONPATH="$root/src" "$python" - "$name" >"$stage" <<'PY'
 import sys
 from pathlib import Path
 import yaml
 from call_secretary.config import Settings, chat_id
 from call_secretary.storage import Store
+from call_secretary.sip_profile import configure_recipient
 from call_secretary.telegram import Enrollment
 
 root = Path("/etc/call-secretary")
@@ -45,30 +46,27 @@ name = sys.argv[1]
 if not name.strip() or len(name) > 80:
     raise SystemExit("Invalid display name.")
 data = yaml.safe_load(source.read_text())
-pid = "sip_recipient"
-if any(p["id"] == pid for p in data["profiles"]) or any(
-    r["ingress_id"] == "vodafone-sip" for r in data.get("ingress_routes", [])
-):
-    raise SystemExit("Existing dedicated route requires manual reconciliation.")
+binding = None
 db = cfg.state_dir / "secretary.sqlite3"
 if db.exists():
     with Store(cfg.state_dir, mode="live") as store:
+        Enrollment(store, cfg.family).validate_explicit_destinations()
         with store.transaction() as con:
+            row = con.execute(
+                "SELECT profile_id, enabled FROM bindings WHERE chat_id=?", (owner,)
+            ).fetchone()
+            binding = tuple(row) if row is not None else None
+            if con.execute(
+                "SELECT 1 FROM calls WHERE ended IS NULL AND ingress_id!=?", ("vodafone-sip",)
+            ).fetchone():
+                raise SystemExit("Existing unrelated active call requires operator review.")
             for table in ("summary_jobs", "outbox"):
                 if con.execute(
                     f"SELECT 1 FROM {table} JOIN calls ON calls.id={table}.call_id "
                     f"WHERE {table}.state!='complete' AND calls.ingress_id!='vodafone-sip' LIMIT 1"
                 ).fetchone():
                     raise SystemExit("Existing unrelated reports require operator review.")
-data["profiles"].append(dict(
-    id=pid, owner_name=name, recipient_aliases=[name],
-    greeting=f"Pronto, sono l’assistente di {name}. Che messaggio posso lasciarle?",
-    instructions=f"Chiedi chi chiama e cosa desidera comunicare a {name}. Non assumere impegni.",
-    report_language="ru", enabled=True, telegram_chat_id=owner,
-))
-data.setdefault("ingress_routes", []).append(dict(
-    ingress_id="vodafone-sip", profile_id=pid, validated=True,
-))
+configure_recipient(data, name, owner, binding)
 sys.stdout.write(yaml.safe_dump(data, allow_unicode=True))
 PY
 chgrp call-secretary "$stage"
