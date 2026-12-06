@@ -1,13 +1,30 @@
 import asyncio
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from call_secretary.calls import CallController, simulate
-from call_secretary.config import load_family
+from call_secretary.config import IngressRoute, load_family
 from call_secretary.locking import InstanceLock
 from call_secretary.routing import Incoming
 from call_secretary.storage import StorageError, Store
+
+
+def test_dedicated_sip_greets_once_and_keeps_recipient(tmp_path, family):
+    profile = family.profiles[0]
+    family = replace(family, routes=(IngressRoute("vodafone-sip", profile.id, None, True),))
+    with Store(tmp_path / "state") as store:
+        call = CallController(store, family, Incoming("vodafone-sip"))
+        prompt = call.router.instructions(call.profile)
+        assert "Saluto iniziale esatto: Pronto.\n" in prompt
+        assert "report_recipient_conflict" not in prompt
+        assert [tool["name"] for tool in call.router.tools(call.profile)] == ["finish_call"]
+        asyncio.run(call.tool("report_recipient_conflict", {}))
+        asyncio.run(call.tool("select_recipient", {"profile_id": "member_b"}))
+        call.finish()
+        assert store.call(call.cid)["profile_id"] == profile.id
+        assert store.call(call.cid)["status"] == "ended"
 
 
 def test_recipient_tool_only_accepts_approved_profile_and_cannot_redirect_report(tmp_path):
