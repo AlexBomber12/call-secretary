@@ -13,7 +13,17 @@ def test_sip_needs_verified_private_route(settings):
         asyncio.run(sip.run_sip(settings))
 
 
-def test_sip_cli_only_serves_valid_calls(settings, monkeypatch):
+@pytest.mark.parametrize(
+    ("wire_number", "expected"),
+    [
+        ("+12025550123", "+12025550123"),
+        ("2025550123", "2025550123"),
+        ("02025550123", "02025550123"),
+        ("anonymous", None),
+        ("+02025550123", None),
+    ],
+)
+def test_sip_cli_only_serves_valid_calls(settings, monkeypatch, wire_number, expected):
     profile = replace(settings.family.profiles[0], telegram_chat_id="123")
     family = replace(
         settings.family,
@@ -62,7 +72,9 @@ def test_sip_cli_only_serves_valid_calls(settings, monkeypatch):
                 await feed(b"agi_network: yes\nagi_network_script: bad\n\n")
                 prefix = b"agi_network: yes\nagi_network_script: "
                 key = b"00000000-0000-0000-0000-000000000000"
-                await feed(prefix + key + b"/+12025550123\nagi_callerid: ignored\n\n")
+                await feed(
+                    prefix + key + b"/" + wire_number.encode() + b"\nagi_callerid: ignored\n\n"
+                )
                 first = asyncio.create_task(feed(packet))
                 await started.wait()
                 await feed(packet)
@@ -76,7 +88,7 @@ def test_sip_cli_only_serves_valid_calls(settings, monkeypatch):
     monkeypatch.setattr(asyncio, "start_unix_server", serve, raising=False)
     monkeypatch.setattr(cli.Settings, "load", lambda *a: settings)
     assert cli.main(["sip-run"]) == 0
-    assert accepted == ["+12025550123", None]
+    assert accepted == [expected, None]
     monkeypatch.delattr(asyncio, "start_unix_server")
     with pytest.raises(ConfigError, match="Linux"):
         asyncio.run(sip.run_sip(settings))
