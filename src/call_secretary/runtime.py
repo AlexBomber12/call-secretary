@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 
 from call_secretary.audio import AudioEndpoint, FatalAudioError
 from call_secretary.budget import Deadline, RateCard
@@ -13,6 +14,15 @@ from call_secretary.voice import Realtime, VoiceError, connect_api
 
 
 async def run_microphone(settings: Settings, profile_id: str | None) -> str:
+    return await run_audio_call(settings, profile_id, Incoming("microphone"), IsolatedAudio.open)
+
+
+async def run_audio_call(
+    settings: Settings,
+    profile_id: str | None,
+    incoming: Incoming,
+    open_audio: Callable[[], Awaitable[AudioEndpoint]],
+) -> str:
     from call_secretary.calls import CallController
 
     settings.validate_live()
@@ -28,7 +38,7 @@ async def run_microphone(settings: Settings, profile_id: str | None) -> str:
         controller = CallController(
             store,
             settings.family,
-            Incoming("microphone"),
+            incoming,
             rates=rates,
             paid=True,
             operator_profile=profile_id,
@@ -42,7 +52,7 @@ async def run_microphone(settings: Settings, profile_id: str | None) -> str:
         status = "interrupted"
         fatal_error: FatalAudioError | None = None
         try:
-            endpoint = await IsolatedAudio.open()
+            endpoint = await open_audio()
             async with connect_api(settings.env["OPENAI_API_KEY"], rates.model) as socket:
                 session = Realtime(
                     socket,

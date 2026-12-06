@@ -165,6 +165,7 @@ class Realtime:
         self.cleanup_timeout = 2.0
         self.transcription_grace = 2.0
         self.disconnected = False
+        self.playback_stopped = False
 
     async def send(self, event: dict[str, Any]) -> None:
         if not self.disconnected:
@@ -238,6 +239,7 @@ class Realtime:
         if self.ready:
             try:
                 await asyncio.wait_for(self.playback.interrupt(), self.cleanup_timeout)
+                self.playback_stopped = True
             except TimeoutError:
                 raise VoiceError("Audio cleanup timed out") from None
             await self._wait_for_transcriptions()
@@ -250,6 +252,7 @@ class Realtime:
                 await self.finish_event.wait()
                 return
             if not pcm:
+                await self.drain_after_disconnect()
                 self.finish_event.set()
                 return
             if len(pcm) > 48000 or len(pcm) % 2:
@@ -547,6 +550,7 @@ class Realtime:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             try:
-                await asyncio.wait_for(self.endpoint.interrupt(), timeout=self.cleanup_timeout)
+                if not self.playback_stopped:
+                    await asyncio.wait_for(self.endpoint.interrupt(), timeout=self.cleanup_timeout)
             except TimeoutError:
                 raise VoiceError("Audio cleanup timed out") from None

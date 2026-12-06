@@ -46,6 +46,7 @@ def parser() -> argparse.ArgumentParser:
     )
     sub.add_parser("status", help="Show readiness, never secrets or transcript contents")
     sub.add_parser("phone-run", help="Run accepted dedicated hardware; requires explicit H1 gate")
+    sub.add_parser("sip-run", help="Answer calls from the dedicated SIP gateway")
     modem = sub.add_parser("modem-inspect", help="List ports, or inspect one explicit device")
     modem.add_argument("--device")
     pcm = sub.add_parser("modem-audio-test", help="Answer one dedicated SIM7600 test call")
@@ -109,6 +110,11 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"pcm_bytes": size, "audible_quality": "operator_check_required"}))
             return 0
         settings = Settings.load(args.profiles, args.env_file)
+        if args.command == "sip-run":
+            from call_secretary.sip import run_sip
+
+            asyncio.run(run_sip(settings))
+            return 0
         if args.command == "phone-run":
             from call_secretary.phone import run_phone
 
