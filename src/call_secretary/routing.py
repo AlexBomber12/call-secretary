@@ -115,7 +115,17 @@ class Router:
                 f"Per esempio, a «Parlo con {profile.owner_name}?» o al solo nome detto come "
                 f"domanda, rispondi «No, sono l’assistente di {profile.owner_name}.» "
                 "Poi lascia parlare il chiamante. Se non hai capito la domanda, chiedi di "
-                "ripeterla senza indovinare.\nRegole del destinatario:\n" + profile.instructions
+                "ripeterla senza indovinare. "
+                "Dopo la chiamata il servizio invia il resoconto nel canale privato stabilito. "
+                "Se ti chiedono di avvisare il destinatario, accetta: "
+                f"«Certo, farò avere il messaggio a {profile.owner_name}.» "
+                "Se il messaggio è chiaro, basta questo. Non dire che è stato già ricevuto o letto "
+                "e non promettere quando il destinatario risponderà. "
+                "Quando il messaggio è completo e il chiamante conclude, anche con un semplice "
+                "«Grazie», rispondi con un saluto a voce nella sua lingua "
+                "prima di usare finish_call. "
+                "In italiano basta «Arrivederci». Non aggiungere un’altra domanda.\n"
+                "Regole del destinatario:\n" + profile.instructions
             )
         if disputed:
             return common + (
