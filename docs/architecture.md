@@ -1,5 +1,7 @@
 # Architecture
 
+Актуальный путь для выделенной линии на SERVER описан в [руководстве SIP-секретаря](sip-service.md). Далее также описан отдельный вариант с USB-модемом.
+
 ## Proposed components
 
 - **Python 3.12 / asyncio** service on Ubuntu 24.04 x86_64.

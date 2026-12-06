@@ -1,45 +1,33 @@
-# call-secretary
+# Call Secretary
 
-Выделенная SIP-линия работает через Asterisk в Docker. Шлюз регистрируется у оператора по выделенному маршруту, а агент принимает аудио через локальный Unix-сокет. См. [эксплуатацию SIP](docs/server-operations.md#sip-пилот).
+Голосовой секретарь для звонков, переадресованных на домашнюю линию. Он отвечает «Pronto», принимает сообщение на языке звонящего и отправляет получателю личное резюме на русском в Telegram. Имена сохраняются на исходном языке. В рабочей конфигурации одна SIP-линия закреплена за одним получателем.
 
-Self-hosted family voice secretary for calls forwarded to dedicated mobile SIM/USB modem endpoints. It takes a message in the caller's language and sends a private Telegram summary to the selected family member.
+## Как начать
 
-**Status:** H1 hardware acceptance passed on the dedicated SIM7600E-H with QMI voice control and USB PCM. Live Realtime and private Telegram acceptance, H2 forwarding and installation on SERVER are pending. [H1 results](docs/hardware-acceptance.md)
+1. Владелец открывает личный чат бота, вводит `/start`, нажимает **Выбрать получателя** и выбирает нужный аккаунт Telegram.
+2. Получатель открывает бота по имени и нажимает **Начать → Получать отчёты**. Отчёты о звонках, начавшихся до подтверждения, получает владелец, о последующих — только получатель.
+3. В меню **Настроить переадресацию → Vodafone Italia** получатель выбирает условие. Бот показывает готовую команду с номером линии. Её нужно набрать в приложении «Телефон» на мобильной SIM.
+4. Для проверки режима **Если не отвечаю** позвоните с другого телефона на мобильный. Дождитесь ответа секретаря, оставьте сообщение и проверьте личный чат.
 
-After the [development install](docs/development.md), try the complete offline scenario:
+[Все режимы, команды и проверка результата](docs/sip-service.md) · [Привязка Telegram и доставка](docs/telegram-setup.md)
+
+## Как проходит звонок
+
+Мобильный оператор направляет звонок на домашний номер. В Docker на SERVER шлюз Asterisk принимает его по SIP через выделенный маршрут Vodafone DSL. Агент получает звук через AudioSocket и ведёт разговор с помощью OpenAI Realtime. После завершения отдельный обработчик готовит резюме и доставляет его через Telegram. Текст разговора и очередь доставки хранятся локально в SQLite. Приложение не сохраняет аудиозаписи.
+
+Проверены регистрация SIP, входящий разговор в обе стороны и доставка отчёта владельцу. Для нового получателя проверка завершается реальным переадресованным звонком и получением резюме. В пределах выделенной линии доступен один одновременный разговор, с ограничением в десять минут. Затраты на платные сеансы учитываются в общем бюджете.
+
+## Разработка и другие варианты телефонии
+
+После [установки для разработки](docs/development.md) можно пройти сценарий на вымышленных данных без платных API и отправки сообщений:
 
 ```sh
 call-secretary --profiles config/family.example.yaml simulate --recipient member_b --show-report
 ```
 
-This makes no network requests. It uses a scripted transcript, a Russian notice when a summary is unavailable, and captured Telegram deliveries in a separate simulation database. Live speech recognition and translation require a separate test.
+В репозитории также есть отдельная реализация телефонии через SIM7600E-H. Для неё пройдена аппаратная проверка H1 с QMI и USB PCM. Статус H2 и порядок испытаний описаны в [программе проверки модема](docs/hardware-acceptance.md). Работающая SIP-конфигурация использует Asterisk.
 
-```text
-Family mobile numbers -- busy / no answer --> SIM + USB modem
-                                                      |
-                                                Linux server
-                                             voice API <--> caller
-                                                      |
-                                             recipient profile
-                                                      |
-                                           private Telegram summary
-```
-
-## MVP
-
-- Answer forwarded calls, ask who is calling and what to pass on.
-- Select a family profile by a validated ingress route or ask who the caller wants. Customize the Italian greeting, owner name and Telegram recipient per profile. Caller ID alone cannot identify the family member being called.
-- Detect the caller's language; validate Italian, Russian and English first.
-- Send caller ID when available, self-reported name, purpose, urgency and callback details only to the selected recipient. All new reports are in Russian.
-- Keep text and summaries without automatic expiry; do not persist call audio. Limit a call to 10 minutes.
-- Share a EUR 50 monthly voice/API budget across the family; persist usage and reserve budget before opening a paid session.
-- Recover from application/network restarts and retry pending notifications.
-
-A shared single-modem pilot has one active voice call across the whole family. Automatic personalized greetings on a shared SIM depend on proving that the original called/redirecting number reaches the application; a generic forwarding flag is insufficient.
-
-The target hardware is an original Waveshare SIM7600E-H 4G DONGLE. H1 verified voice service, bidirectional USB audio and selective QMI release on the dedicated SIM. The existing SMS modem remains independently managed.
-
-## Documents
+## Справочник
 
 - [Contributor workflow, CI and review rules](AGENTS.md)
 - [Development and offline checks](docs/development.md)
