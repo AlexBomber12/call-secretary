@@ -9,6 +9,45 @@ from call_secretary.summaries import SummaryWorker
 from call_secretary.telegram import BotPoller, DeliveryWorker, Enrollment
 
 
+def test_forwarding_walkthrough(tmp_path, family):
+    p = replace(family.profiles[0], telegram_chat_id="101")
+    f = replace(family, profiles=(p,), routes=(IngressRoute(SIP_INGRESS, p.id, None, True),))
+    with Store(tmp_path / "state") as store:
+        Enrollment(store, f).import_explicit_destinations()
+        setup = BotPoller(store, f, API(), owner_chat="101")._sip_setup
+
+        def tap(action, who="101"):
+            result = setup(who, action, {})
+            return result[0], [b["text"] for r in result[1].get("keyboard", []) for b in r]
+
+        assert "Настроить переадресацию" in tap("/start")[1]
+        assert "Vodafone Italia" in tap("Настроить переадресацию")[1]
+        assert "Если не отвечаю" in tap("Vodafone Italia")[1]
+        line = "+390000000000"
+        path = store.path.parent / "sip-forward-to"
+        for value in (None, "invalid"):
+            if value:
+                path.write_text(value)
+            assert "номер линии" in tap("Если не отвечаю")[0]
+        path.write_text(line)
+        store.db.execute("INSERT INTO sip_report_members VALUES(?,?,?,1)", (p.id, "101", "202"))
+        for label, code in [
+            ("Если не отвечаю", "61"),
+            ("Если занято", "67"),
+            ("Если вне сети", "62"),
+            ("Все звонки", "21"),
+        ]:
+            message, buttons = tap(label, "202")
+            for command in [f"*{code}*{line}#", f"*#{code}#", f"##{code}#"]:
+                assert command in message
+            assert "Проверить звонком" in buttons
+            assert ("#43#" in message and "*43#" in message) == (code == "67")
+            assert line not in tap(label, "303")[0]
+        assert "другого телефона" in tap("Проверить звонком", "202")[0]
+        assert line in tap("Другой оператор", "202")[0]
+        assert "Настроить переадресацию" in tap("/start", "202")[1]
+
+
 class API:
     def __init__(self):
         self.updates = []

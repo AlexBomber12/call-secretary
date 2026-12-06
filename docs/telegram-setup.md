@@ -11,6 +11,14 @@ The owner receives reports for calls that started before confirmation. Only the 
 recipient receives reports for calls that start afterwards. Opening the bot again shows
 the current status. The owner can correct the selection until the recipient confirms.
 
+The owner and confirmed recipient can open **Настроить переадресацию**. Select the mobile
+SIM operator and the forwarding condition. The user dials each displayed command on the
+mobile SIM. For Vodafone Italia, the guide includes the current-setting query, activation,
+per-condition cancellation and a test call. For other carriers it displays the destination.
+The reports service reads the destination from the private ASCII file `sip-forward-to` in
+its state directory. Provision only the dedicated line number in international format.
+See [Vodafone's forwarding guide](https://www.vodafone.it/privati/area-supporto/servizi-aggiuntivi/servizi-voce-chiamate/come-funziona-trasferimento-chiamata.html).
+
 Set `OWNER_TELEGRAM_CHAT_ID` in the private environment to the owner's existing, verified personal Telegram chat ID. Start the worker with the family profiles configured. The owner opens the bot and uses `/profiles` to see which profiles are connected. For a free profile, the owner sends `/invite <profile-id>` and forwards the resulting one-hour link privately to the intended recipient.
 
 The recipient opens the link and presses Start. The bot gives them an approval command. The recipient sends the command to the owner in their existing personal Telegram chat. The owner checks who sent it and pastes the command into their private chat with the bot. Both chats receive confirmation. A bare Start, an expired link, a group command or opening the link alone cannot activate the profile.

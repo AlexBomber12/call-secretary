@@ -14,7 +14,7 @@ from typing import Any, Protocol
 
 import httpx
 
-from call_secretary import health
+from call_secretary import forwarding, health
 from call_secretary.budget import billing_status
 from call_secretary.config import ConfigError, Family, chat_id
 from call_secretary.http_io import json_body
@@ -453,7 +453,7 @@ class BotPoller:
             return None
         accept = "Получать отчёты"
         selecting = "users_shared" in msg
-        if text not in ("/start", accept) and not selecting:
+        if text not in ("/start", accept) and text not in forwarding.ACTIONS and not selecting:
             return None
         remove = {"remove_keyboard": True}
         request_id = 73101
@@ -463,7 +463,10 @@ class BotPoller:
         }
 
         def keyboard(button: dict[str, Any]) -> dict[str, Any]:
-            return {"keyboard": [[button]], "resize_keyboard": True, "one_time_keyboard": True}
+            rows = [[button]]
+            if button is selector:
+                rows.append([{"text": forwarding.GUIDE}])
+            return {"keyboard": rows, "resize_keyboard": True}
 
         with self.store.transaction() as db:
             scope = (profile.id, self.owner_chat)
@@ -476,11 +479,15 @@ class BotPoller:
             ).fetchone()
             if row and row["owner_chat"] != self.owner_chat:
                 return "Подключение сейчас недоступно.", remove
+            if text in forwarding.ACTIONS and (
+                target == self.owner_chat or (row and row["accepted"] and target == row["chat_id"])
+            ):
+                return forwarding.instructions(text, self.store.path.parent)
             if target == self.owner_chat:
                 if row and row["accepted"]:
                     return (
                         "Получатель подключён. Отчёты о новых звонках приходят в его личный чат.",
-                        remove,
+                        forwarding.menu(forwarding.GUIDE),
                     )
                 if selecting:
                     shared = msg["users_shared"]
@@ -521,7 +528,9 @@ class BotPoller:
             if not row or target != row["chat_id"]:
                 return "Попросите владельца выбрать ваш аккаунт, затем нажмите /start.", remove
             if row["accepted"]:
-                return "Подключено. Отчёты о новых звонках приходят сюда.", remove
+                return "Подключено. Отчёты о новых звонках приходят сюда.", forwarding.menu(
+                    forwarding.GUIDE
+                )
             if text == accept:
                 if db.execute(
                     "SELECT 1 FROM enrollment_chats WHERE chat_id=?", (target,)
@@ -530,10 +539,14 @@ class BotPoller:
                 db.execute(
                     "UPDATE sip_report_members SET accepted=1 WHERE profile_id=?", (profile.id,)
                 )
-                return "Подключено. После следующего звонка отчёт придёт сюда.", remove
+                return (
+                    "Подключено. Теперь настройте, когда мобильный будет передавать "
+                    "звонки секретарю.",
+                    forwarding.menu(forwarding.GUIDE),
+                )
             return (
-                "Хотите получать отчёты секретаря? После подключения отчёты "
-                "о новых звонках будут приходить только вам.",
+                "Секретарь отвечает на переадресованные звонки и присылает вам резюме. "
+                "Сначала подключите отчёты, затем бот покажет, что набрать на телефоне.",
                 keyboard({"text": accept}),
             )
 
