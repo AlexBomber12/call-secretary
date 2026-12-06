@@ -41,6 +41,7 @@ def test_forwarding_walkthrough(tmp_path, family):
             for command in [f"*{code}*{line}#", f"*#{code}#", f"##{code}#"]:
                 assert command in message
             assert "Проверить звонком" in buttons
+            assert ("#43#" in message and "*43#" in message) == (code == "67")
             assert line not in tap(label, "303")[0]
         assert "другого телефона" in tap("Проверить звонком", "202")[0]
         assert line in tap("Другой оператор", "202")[0]
