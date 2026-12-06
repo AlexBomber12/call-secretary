@@ -3,6 +3,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from report_helpers import queued_report
 
 from call_secretary.calls import simulate
 from call_secretary.config import ConfigError, load_family
@@ -70,8 +71,10 @@ def test_three_profiles_only_receive_their_own_report(tmp_path):
                 assert await delivery.process_one()
             assert [m["chat_id"] for m in api.sent] == ["101", "102", "103"]
             for msg, cid in zip(api.sent, calls, strict=True):
-                assert cid in msg["text"]
-                assert all(other not in msg["text"] for other in calls if other != cid)
+                assert queued_report(store, cid) == msg["text"]
+                assert all(
+                    queued_report(store, other) != msg["text"] for other in calls if other != cid
+                )
             assert store.counts()["delivery_pending"] == 0
 
     asyncio.run(scenario())
@@ -90,7 +93,9 @@ def test_retry_after_and_restart_preserve_destination_and_report(tmp_path):
         with Store(tmp_path / "state") as store:
             api = API()
             await DeliveryWorker(store, f, api).process_one(now=71)
-            assert api.sent[0]["chat_id"] == "101" and cid in api.sent[0]["text"]
+            assert (
+                api.sent[0]["chat_id"] == "101" and queued_report(store, cid) == api.sent[0]["text"]
+            )
 
     asyncio.run(scenario())
 

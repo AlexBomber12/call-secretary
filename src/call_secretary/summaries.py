@@ -112,8 +112,8 @@ def fallback(transcript: list[dict[str, Any]]) -> dict[str, Any]:
 
 LABELS = {
     "recipient": "Звонок для",
-    "time": "Время",
-    "network": "Номер сети",
+    "time": "Время звонка (местное)",
+    "network": "Номер звонящего",
     "unknown": "Неизвестно",
     "original": "Резюме на русском недоступно. Распознанный текст сохранён локально.",
     "selected": "Адресат выбран со слов звонящего.",
@@ -126,7 +126,6 @@ LABELS = {
     "partial": "Часть речи не распознана. Текст сообщения недоступен.",
     "error": "Сбой голосовой связи. Сообщение не сохранилось.",
     "budget": "Лимит расходов. Сообщение не сохранилось.",
-    "status": "Статус",
     "connection": "сбой связи",
 }
 
@@ -149,7 +148,7 @@ def call_timestamp(call: dict[str, Any], timezone: str) -> str:
     return (
         datetime.fromtimestamp(call["started"], UTC)
         .astimezone(ZoneInfo(timezone))
-        .isoformat(timespec="seconds")
+        .strftime("%d.%m.%Y в %H:%M")
     )
 
 
@@ -188,12 +187,13 @@ def render(
     call: dict[str, Any], profile: Profile | None, summary: dict[str, Any], timezone: str
 ) -> str:
     labels = LABELS
+    message = report_message(summary, call["status"])
     lines = [
         f"{labels['recipient']}: {profile.owner_name if profile else labels['unknown']}",
         f"{labels['time']}: {call_timestamp(call, timezone)}",
         f"{labels['network']}: {call['caller_number'] or labels['unknown']}",
         "",
-        report_message(summary, call["status"]),
+        message,
     ]
     if summary["callback"]:
         lines.append(f"{labels['callback']}: {clip_text(str(summary['callback']), 240)}")
@@ -211,10 +211,11 @@ def render(
     )
     if uncertainty:
         lines.append(f"{labels['uncertain']}: {clip_text(uncertainty, 480)}")
+    body = clip_text("\n".join(lines), 3850)
+    if call["status"] in {"caller_hangup", "ended"}:
+        return body
     states = {
-        "caller_hangup": "завершён звонящим",
-        "caller_hangup_text_incomplete": "завершён звонящим, часть текста не распознана",
-        "ended": "завершён",
+        "caller_hangup_text_incomplete": "часть речи не распознана",
         "interrupted": "прерван",
         "duration_limit": "лимит времени",
         "recipient_timeout": "адресат не определён",
@@ -227,8 +228,9 @@ def render(
         "unassigned": "адресат не определён",
     }
     status = states.get(call["status"], labels["connection"])
-    body = clip_text("\n".join(lines), 3850)
-    return body + f"\n{labels['status']}: {status}\nID: {call['id']}"
+    if message == labels.get(EMPTY_MESSAGE_LABELS.get(call["status"], "")):
+        return body
+    return body + "\n" + status.capitalize() + "."
 
 
 class SummaryProvider(Protocol):
@@ -469,7 +471,7 @@ class SummaryWorker:
                 )
                 operator_alert = (
                     self.operator_chat,
-                    f"{label}\nВремя: {call_timestamp(call, self.family.timezone)}\nID: {cid}",
+                    f"{label}\n{LABELS['time']}: {call_timestamp(call, self.family.timezone)}",
                 )
             self.store.complete_summary(
                 cid,

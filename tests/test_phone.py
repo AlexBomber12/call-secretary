@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from report_helpers import queued_report
 
 from call_secretary import cli, phone
 from call_secretary.audio import AudioError, FatalAudioError
@@ -755,7 +756,7 @@ def test_real_at_controller_realtime_and_workers_form_one_offline_phone_journey(
             assert "Распознанный текст сохранён локально" in api.receipts[0]["text"]
             assert (
                 "Richiamami domani" not in api.receipts[0]["text"]
-                and cid in api.receipts[0]["text"]
+                and queued_report(store, cid) == api.receipts[0]["text"]
             )
             assert store.db.execute("SELECT closed FROM budget_reservations").fetchone()[0] == 1
 
@@ -967,7 +968,7 @@ def test_invalid_paid_policy_does_not_disable_free_error_reports_or_enrollment(
         store.end_call(cid, "provider_or_audio_error", voice_usage_complete=True)
         assert await summary.process_one()
         assert await DeliveryWorker(store, family, api).process_one()
-        assert len(api.receipts) == 1 and cid in api.receipts[0]["text"]
+        assert len(api.receipts) == 1 and queued_report(store, cid) == api.receipts[0]["text"]
 
     monkeypatch.setattr(telegram, "TelegramClient", client)
     monkeypatch.setattr(telegram, "run_workers", workers)
