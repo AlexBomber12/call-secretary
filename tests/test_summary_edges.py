@@ -79,6 +79,9 @@ def test_summary_http_contract_is_bounded_private_and_structured(monkeypatch, st
         assert "narrative" in payload["text"]["format"]["schema"]["required"]
         instructions = payload["input"][0]["content"]
         assert "резюме на русском языке" in instructions
+        assert "во всех полях, включая связное резюме" in instructions
+        assert "без перевода, транслитерации и склонения" in instructions
+        assert "Chiara просит перезвонить" in instructions
         assert "Одно простое сообщение передай одним предложением" in instructions
         assert "Передавай последнее подтверждённое значение" in instructions
         assert "24-часовом формате" in instructions
