@@ -18,6 +18,11 @@ def test_dedicated_sip_greets_once_and_keeps_recipient(tmp_path, family):
         call = CallController(store, family, Incoming("vodafone-sip"))
         prompt = call.router.instructions(call.profile)
         assert "Saluto iniziale esatto: Pronto.\n" in prompt
+        assert "fino alla fine della chiamata" in prompt
+        assert "solo se il chiamante stesso cambia lingua" in prompt
+        assert "conferme e saluto finale" in prompt
+        assert "«Grazie» isolato" in prompt
+        assert "Inizia in italiano" not in prompt
         assert "report_recipient_conflict" not in prompt
         assert [tool["name"] for tool in call.router.tools(call.profile)] == ["finish_call"]
         asyncio.run(call.tool("report_recipient_conflict", {}))
