@@ -3,7 +3,6 @@
 import hashlib
 import re
 import sqlite3
-import subprocess
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -30,7 +29,7 @@ OTHER = "Другой оператор"
 MANUAL = {
     f"{verb} · {mode}": (mode, state)
     for mode in MODES
-    for verb, state in [("Включено", "manual_on"), ("Отключено", "manual_off")]
+    for verb, state in [("Я включила", "manual_on"), ("Я отключила", "manual_off")]
 }
 ACTIONS = {GUIDE, TEST, VODAFONE, OTHER, *MODES, *MANUAL}
 
@@ -83,7 +82,7 @@ def instructions(action: str, line: str) -> tuple[str, dict[str, Any]]:
         f"{action} · Vodafone Italia\n{effect}\n\n"
         f"Проверить  *#{code}#\nВключить  *{code}*{line}#\nОтключить  ##{code}#\n\n"
         "Сначала проверьте и сохраните прежний номер. Стоимость зависит от тарифа.",
-        menu(f"Включено · {action}", f"Отключено · {action}", TEST, VODAFONE),
+        menu(f"Я включила · {action}", f"Я отключила · {action}", TEST, VODAFONE),
     )
 
 
@@ -103,13 +102,7 @@ def copy_buttons(mode: str, line: str) -> dict[str, Any]:
     }
 
 
-STATUS = {
-    "on": "✅ На секретаря",
-    "other": "↗️ Другой номер",
-    "off": "❌ Отключено",
-    "manual_on": "☑️ Включено вручную",
-    "manual_off": "☐ Отключено вручную",
-}
+STATUS = {"manual_on": "✅ Включено", "manual_off": "⚪ Отключено"}
 
 
 def dashboard(
@@ -123,82 +116,8 @@ def dashboard(
             "INSERT OR REPLACE INTO metadata VALUES(?,?)",
             (key + MODES[mode][0], f"{STATUS[state]} · {stamp}"),
         )
-    rows = ["Последние отметки · время Италии"]
+    rows = ["Ваши отметки · время Италии"]
     for label, (code, _) in MODES.items():
         row = db.execute("SELECT value FROM metadata WHERE key=?", (key + code,)).fetchone()
-        rows.append(f"{label} — {row[0] if row else '▫️ Ещё не проверено'}")
+        rows.append(f"{label} — {row[0] if row else '▫️ Нет отметки'}")
     return "\n".join(rows)
-
-
-CONDITIONS = {
-    "61": (
-        r"unanswered|no reply|no answer|без ответа|отсутствии ответа|"
-        r"нет ответа|при неответе|не отвеча\w*|mancata risposta|non rispond\w*|senza risposta"
-    ),
-    "67": r"busy|занят\w*|occupat\w*",
-    "62": r"unreachable|not reachable|недоступ\w*|вне зоны|non raggiungibile|irraggiungibile",
-    "21": (
-        r"unconditional\w*|always|all calls|все вызовы|"
-        r"безуслов\w*|всегда|incondizionat\w*|sempre"
-    ),
-}
-
-
-def recognize(text: str, mode: str, line: str) -> str | None:
-    text = " ".join(text.lower().split())
-    voice = re.split(r"\b(?:data|fax|sms|данн\w*|факс\w*|dati)\b", text, maxsplit=1)[0]
-    if (
-        not re.search(r"forwarding|переадресац\w*|inoltro|trasferimento|deviazione", voice)
-        or not re.search(r"\b(?:voice|голос\w*|voce|vocali)\b", voice)
-        or re.search(r"failed|error|ошиб|не удалось|не выполн|non riusc|fallit", voice)
-    ):
-        return None
-    detected = [c for c, pattern in CONDITIONS.items() if re.search(pattern, voice)]
-    if detected != [MODES[mode][0]]:
-        return None
-    disabled = re.search(r"\b(disabled|отключ\w*|выключ\w*|disattivat\w*|disabilitat\w*)\b", voice)
-    enabled = re.search(r"\b(enabled|включ\w*|активна|attiv(?:at)?[oa]|abilitat[oa])\b", voice)
-    numbers = re.findall(r"\+?\d(?:[ ().-]*\d){5,}", voice)
-    if disabled and not enabled and not numbers:
-        return "off"
-    if (
-        disabled
-        or not enabled
-        or len(numbers) != 1
-        or re.search(r"\b(not enabled|не включ\w*|не активна|non attiv\w*|non abilitat\w*)", voice)
-    ):
-        return None
-    digits = re.sub(r"\D", "", numbers[0])
-    if digits in {line[1:], "00" + line[1:], line[3:]}:
-        return "on"
-    return "other"
-
-
-def read_image(data: bytes) -> str:
-    if not data.startswith(b"\xff\xd8\xff"):
-        return ""
-    try:
-        result = subprocess.run(
-            [
-                "prlimit",
-                "--as=536870912",
-                "--cpu=10",
-                "--",
-                "tesseract",
-                "stdin",
-                "stdout",
-                "-l",
-                "rus+ita+eng",
-                "--psm",
-                "6",
-            ],
-            input=data,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            timeout=14,
-            check=True,
-            env={"PATH": "/usr/bin:/bin", "OMP_THREAD_LIMIT": "1"},
-        )
-        return result.stdout.decode("utf8", errors="replace")
-    except (OSError, subprocess.SubprocessError):
-        return ""

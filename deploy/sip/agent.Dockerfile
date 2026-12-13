@@ -5,9 +5,6 @@ RUN PYTHONPATH=/src python -c "from pathlib import Path; from call_secretary.fal
 
 FROM python:3.12-slim-bookworm
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    tesseract-ocr tesseract-ocr-rus tesseract-ocr-ita tesseract-ocr-eng util-linux \
-    && rm -rf /var/lib/apt/lists/*
 COPY --from=prompt /service-prompt.pcm ./
 COPY pyproject.toml README.md requirements.lock ./
 COPY src/ ./src/

@@ -76,7 +76,6 @@ class TelegramClient:
             "sendMessage",
             "getWebhookInfo",
             "getChat",
-            "getFile",
         }:
             raise TelegramError(400)
         try:
@@ -96,29 +95,6 @@ class TelegramClient:
                 )
             return body.get("result")
         except (httpx.HTTPError, ValueError, TypeError, TimeoutError):
-            raise TelegramError(0) from None
-
-    async def photo(self, file_id: str) -> bytes:
-        info = await self.request("getFile", {"file_id": file_id})
-        path = info.get("file_path") if isinstance(info, dict) else None
-        if not isinstance(path, str) or not re.fullmatch(r"photos/[\w-]+\.jpe?g", path):
-            raise TelegramError(400)
-        try:
-            async with (
-                asyncio.timeout(15),
-                self._http.stream(
-                    "GET", f"https://api.telegram.org/file/bot{self._token}/{path}"
-                ) as response,
-            ):
-                if response.status_code != 200:
-                    raise TelegramError(400)
-                data = bytearray()
-                async for chunk in response.aiter_bytes(chunk_size=65536):
-                    data.extend(chunk)
-                    if len(data) > 4_000_000:
-                        raise TelegramError(400)
-                return bytes(data)
-        except (httpx.HTTPError, TimeoutError):
             raise TelegramError(0) from None
 
 
@@ -402,7 +378,6 @@ class BotPoller:
         self.owner_chat = chat_id(owner_chat, "Enrollment owner chat")
         self._revoke_confirmation: tuple[str, str] | None = None
         self.sip_profile = Router(family).incoming(Incoming(SIP_INGRESS)).profile
-        self.pending_photos: dict[str, tuple[str, str, float]] = {}
 
     async def _reply(self, target: str, text: str, **options: Any) -> None:
         try:
@@ -631,43 +606,6 @@ class BotPoller:
                 keyboard({"text": accept}),
             )
 
-    async def _screenshot(self, target: str, msg: dict[str, Any]) -> None:
-        mode, line, until = self.pending_photos[target]
-        if time.monotonic() > until or "forward_origin" in msg:
-            await self._reply(target, "Выберите режим ещё раз и пришлите свежий снимок экрана.")
-            return
-        photos = msg["photo"]
-        photo = photos[-1] if isinstance(photos, list) and photos else None
-        file_id = photo.get("file_id") if isinstance(photo, dict) else None
-        if not isinstance(file_id, str) or not isinstance(self.api, TelegramClient):
-            return
-        try:
-            data = await self.api.photo(file_id)
-        except TelegramError:
-            await self._reply(target, "Не удалось получить фото. Пришлите его ещё раз как фото.")
-            return
-        result = forwarding.recognize(
-            await asyncio.to_thread(forwarding.read_image, data), mode, line
-        )
-        if not result:
-            await self._reply(
-                target,
-                "Не удалось проверить режим. Пришлите снимок ответа "
-                "на «Проверить» с условием, статусом голосовых вызовов и номером.",
-            )
-            return
-        assert self.sip_profile and self.owner_chat
-        with self.store.transaction() as db:
-            scope = (self.sip_profile.id, self.owner_chat, target, line)
-            if not self._can_check(target, line):
-                return
-            summary = forwarding.dashboard(db, scope, (mode, result))
-        await self._reply(
-            target,
-            f"По снимку · {mode} — {forwarding.STATUS[result]}\n\n" + summary,
-            reply_markup=forwarding.menu(*forwarding.MODES, forwarding.TEST),
-        )
-
     def _can_check(self, target: str, line: str) -> bool:
         assert self.sip_profile and self.owner_chat
         return bool(
@@ -683,13 +621,8 @@ class BotPoller:
         )
 
     async def _private_message(self, target: str, text: str, msg: dict[str, Any]) -> None:
-        if "photo" in msg and target in self.pending_photos:
-            if self._can_check(target, self.pending_photos[target][1]):
-                await self._screenshot(target, msg)
-            return
         setup = self._sip_setup(target, text, msg)
         if setup:
-            self.pending_photos.pop(target, None)
             await self._reply(target, setup[0], reply_markup=setup[1])
             if (
                 text in forwarding.MODES
@@ -700,13 +633,12 @@ class BotPoller:
                 line = forwarding.destination(self.store.path.parent)
                 if not self._can_check(target, line):
                     return
-                self.pending_photos[target] = (text, line, time.monotonic() + 900)
                 await self._reply(
                     target,
-                    "Кнопка 📋 копирует команду. Вставьте её в «Телефон» и нажмите вызов "
-                    "с SIM Vodafone. "
-                    "После изменения наберите «Проверить». Пришлите снимок ответа "
-                    "как фото в течение 15 минут или отметьте результат вручную.",
+                    "1. Нажмите «📋 Включить».\n"
+                    "2. Вставьте код в «Телефон» и нажмите вызов с SIM Vodafone.\n"
+                    "3. После ответа оператора нажмите «Я включила» внизу чата.\n\n"
+                    "Для проверки или отключения скопируйте нужную команду и наберите её.",
                     reply_markup=forwarding.copy_buttons(text, line),
                 )
             return

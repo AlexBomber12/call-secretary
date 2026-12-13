@@ -16,15 +16,10 @@ that recipient, including active calls. A send already in flight may still compl
 Reports for new calls go to the owner until another recipient accepts.
 
 The owner and confirmed recipient can open **Настроить переадресацию**. Select the mobile
-SIM operator and the forwarding condition. Tap **📋 Проверить** to copy the query, paste it into the phone keypad and call
-from the forwarding SIM. Repeat with **📋 Включить** or **📋 Отключить** as needed.
-Run the query again and send a fresh screenshot as a Telegram photo in the same private
-chat within 15 minutes of choosing the mode. Reopen the mode after a worker restart.
-The reports container runs Tesseract locally (Russian, Italian and English). A green check
-requires a matching voice condition, enabled status and destination. The dashboard shows
-the last observation per chat and destination with the time in Italy. Manual marks have
-a separate label. A failed reading leaves the previous observation in place. The service
-stores the status and time only. Telegram retains the photo in the conversation. For Vodafone Italia, the guide includes the current-setting query, activation,
+SIM operator and the forwarding condition. Use a 📋 button to copy a command, paste it into the phone keypad and call
+from the forwarding SIM. After the carrier confirms the change, tap **Я включила** or
+**Я отключила** for that condition. Each private chat has its own checklist with the time
+of the last manual update in Italy. Use **📋 Проверить** to query the carrier directly. For Vodafone Italia, the guide includes the current-setting query, activation,
 per-condition cancellation and a test call. For other carriers it displays the destination.
 The reports service reads the destination from the private ASCII file `sip-forward-to` in
 its state directory. Provision only the dedicated line number in international format.
