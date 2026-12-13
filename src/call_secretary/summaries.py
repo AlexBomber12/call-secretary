@@ -127,6 +127,7 @@ LABELS = {
     "error": "Сбой голосовой связи. Сообщение не сохранилось.",
     "budget": "Лимит расходов. Сообщение не сохранилось.",
     "connection": "сбой связи",
+    "unavailable": "Голосовой сервис недоступен. Сообщение не принято.",
 }
 
 LEGACY_PROSE = (
@@ -141,6 +142,7 @@ EMPTY_MESSAGE_LABELS = {
     "audio_error": "error",
     "interrupted": "error",
     "budget_refused": "budget",
+    "voice_unavailable": "unavailable",
 }
 
 
@@ -411,7 +413,9 @@ class SummaryWorker:
                     can_generate = False
                 if can_generate:
                     try:
+                        requested_at = datetime.now(UTC)
                         response = await self.provider.generate(payload, "ru")
+                        response["requested_at"] = requested_at.isoformat()
                         response["tariff"] = self.rates.summary_tariff(response["usage"])
                         if len(json.dumps(response)) > 24000:
                             raise SummaryError("Summary checkpoint exceeds size limit")
@@ -437,7 +441,13 @@ class SummaryWorker:
                     event_id = f"{cid}:summary:{response_id}"
                     if "tariff" in response:
                         cost = Decimal(response["tariff"]["eur"])
-                        if not self.ledger.consume(cid, event_id, cost):
+                        requested = response.get("requested_at")
+                        if not self.ledger.consume(
+                            cid,
+                            event_id,
+                            cost,
+                            now=datetime.fromisoformat(requested) if requested else None,
+                        ):
                             raise BudgetError("Summary exceeded reservation")
                         known_usage = True
                     else:

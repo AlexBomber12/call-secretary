@@ -10,9 +10,11 @@ from uuid import UUID
 from call_secretary.audio import AudioEndpoint
 from call_secretary.config import ConfigError, Settings
 from call_secretary.fallback_audio import play_phrase
+from call_secretary.locking import InstanceLock
 from call_secretary.routing import SIP_INGRESS, Incoming, Router
 from call_secretary.runtime import run_audio_call
 from call_secretary.sip_audio import SipAudio
+from call_secretary.storage import Store
 
 MEDIA_SOCKET = Path("/run/call-secretary-media/agent.sock")
 SERVICE_PROMPT = Path("/app/service-prompt.pcm")
@@ -76,5 +78,10 @@ async def run_sip(settings: Settings) -> None:
     start_unix_server = getattr(asyncio, "start_unix_server", None)
     if start_unix_server is None:
         raise ConfigError("SIP service requires a Unix socket on Linux")
+    with (
+        Store(settings.state_dir, mode="live") as store,
+        InstanceLock(store.path.parent / "runtime.lock"),
+    ):
+        store.recover_calls(ingress_id=SIP_INGRESS)
     async with await start_unix_server(accept, path=MEDIA_SOCKET) as server:
         await server.serve_forever()

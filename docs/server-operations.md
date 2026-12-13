@@ -45,6 +45,21 @@ After the modem confirms the owned call is active, the Serial PCM driver checks 
 
 Phone service requires an enabled/enrolled recipient and a configured Telegram bot. Missing/stale voice configuration or exhausted budget uses the local prompt without a paid request. At most one call is accepted. Voice capture starts only after the Realtime session acknowledgement; no call audio is saved.
 
+## SIP recovery and month boundaries
+
+On startup the SIP agent holds the runtime lock while it queues interrupted SIP calls for
+reports. It leaves other ingress channels alone. If pricing validation fails after the
+gateway has answered, the local prompt plays and a voice-unavailable report is queued.
+
+A call near midnight can reserve capacity in two months. Confirmed charges count once
+in the configured local month of each usage event. A summary checkpoint preserves the
+request time across restarts. Uncertain costs retain their reservations until review.
+For a verified per-call total, `budget-reconcile` apportions the amount by recorded
+usage in each month, assigning the total to the earliest reservation if no positive
+usage is recorded. This is an estimate of the monthly split. To correct previously
+duplicated amounts, reconcile each affected call against its verified total. Existing
+closed calls are not automatically rewritten.
+
 ## Model selection and billing review
 
 `REALTIME_MODEL` accepts `gpt-realtime-2.1` and `gpt-realtime-2.1-mini`. The defaults for `TRANSCRIPTION_MODEL` and `SUMMARY_MODEL` are `gpt-transcribe` and `gpt-6-luna`. Existing configurations may select `gpt-4o-mini-transcribe` through 2027-02-25 and `gpt-4.1-mini` through 2027-01-13. Application validation rejects the retired values on their published shutdown dates. [Model shutdowns](https://developers.openai.com/api/docs/deprecations)

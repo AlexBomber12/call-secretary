@@ -329,10 +329,13 @@ class Store:
             )
             db.execute("INSERT OR IGNORE INTO summary_jobs(call_id) VALUES(?)", (cid,))
 
-    def recover_calls(self, *, now: float | None = None) -> int:
+    def recover_calls(self, *, now: float | None = None, ingress_id: str | None = None) -> int:
         timestamp = time.time() if now is None else now
         with self.transaction() as db:
-            rows = db.execute("SELECT id FROM calls WHERE ended IS NULL").fetchall()
+            rows = db.execute(
+                "SELECT id FROM calls WHERE ended IS NULL AND (? IS NULL OR ingress_id=?)",
+                (ingress_id, ingress_id),
+            ).fetchall()
             for row in rows:
                 db.execute(
                     "UPDATE calls SET status=CASE WHEN status=? THEN status ELSE 'interrupted' END,"
