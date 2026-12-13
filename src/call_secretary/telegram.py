@@ -70,7 +70,13 @@ class TelegramClient:
         await self._http.aclose()
 
     async def request(self, method: str, payload: dict[str, Any]) -> Any:
-        if method not in {"getMe", "getUpdates", "sendMessage", "getWebhookInfo", "getChat"}:
+        if method not in {
+            "getMe",
+            "getUpdates",
+            "sendMessage",
+            "getWebhookInfo",
+            "getChat",
+        }:
             raise TelegramError(400)
         try:
             async with asyncio.timeout(30):
@@ -490,7 +496,17 @@ class BotPoller:
             if text in forwarding.ACTIONS and (
                 target == self.owner_chat or (row and row["accepted"] and target == row["chat_id"])
             ):
-                return forwarding.instructions(text, self.store.path.parent)
+                line = forwarding.destination(self.store.path.parent)
+                scope_key = (*scope, target, line)
+                if text in forwarding.MANUAL:
+                    return (
+                        forwarding.dashboard(db, scope_key, forwarding.MANUAL[text]),
+                        forwarding.menu(*forwarding.MODES, forwarding.TEST),
+                    )
+                message, markup = forwarding.instructions(text, line)
+                if text == forwarding.VODAFONE:
+                    message = forwarding.dashboard(db, scope_key) + "\n\n" + message
+                return message, markup
             if target == self.owner_chat:
                 if row and row["accepted"]:
                     if text == revoke:
@@ -590,10 +606,41 @@ class BotPoller:
                 keyboard({"text": accept}),
             )
 
+    def _can_check(self, target: str, line: str) -> bool:
+        assert self.sip_profile and self.owner_chat
+        return bool(
+            line
+            and line == forwarding.destination(self.store.path.parent)
+            and self.store.db.execute(
+                "SELECT 1 FROM bindings b LEFT JOIN sip_report_members m "
+                "ON m.profile_id=b.profile_id WHERE b.profile_id=? AND b.chat_id=? "
+                "AND b.enabled=1 AND (m.profile_id IS NULL OR m.owner_chat=b.chat_id) "
+                "AND (b.chat_id=? OR (m.accepted=1 AND m.chat_id=?))",
+                (self.sip_profile.id, self.owner_chat, target, target),
+            ).fetchone()
+        )
+
     async def _private_message(self, target: str, text: str, msg: dict[str, Any]) -> None:
         setup = self._sip_setup(target, text, msg)
         if setup:
             await self._reply(target, setup[0], reply_markup=setup[1])
+            if (
+                text in forwarding.MODES
+                and self.sip_profile
+                and self.owner_chat
+                and self.sip_profile.telegram_chat_id == self.owner_chat
+            ):
+                line = forwarding.destination(self.store.path.parent)
+                if not self._can_check(target, line):
+                    return
+                await self._reply(
+                    target,
+                    "1. Нажмите «📋 Включить».\n"
+                    "2. Вставьте код в «Телефон» и нажмите вызов с SIM Vodafone.\n"
+                    "3. После ответа оператора нажмите «Я включила» внизу чата.\n\n"
+                    "Для проверки или отключения скопируйте нужную команду и наберите её.",
+                    reply_markup=forwarding.copy_buttons(text, line),
+                )
             return
         parts = text.split(maxsplit=1)
         if not parts:

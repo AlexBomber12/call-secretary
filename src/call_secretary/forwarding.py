@@ -1,8 +1,12 @@
 """Private Telegram guide for forwarding calls from the recipient's mobile SIM."""
 
+import hashlib
 import re
+import sqlite3
+from datetime import datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 GUIDE = "Настроить переадресацию"
 MODES = {
@@ -22,14 +26,27 @@ MODES = {
 TEST = "Проверить звонком"
 VODAFONE = "Vodafone Italia"
 OTHER = "Другой оператор"
-ACTIONS = {GUIDE, TEST, VODAFONE, OTHER, *MODES}
+MANUAL = {
+    f"{verb} · {mode}": (mode, state)
+    for mode in MODES
+    for verb, state in [("Я включила", "manual_on"), ("Я отключила", "manual_off")]
+}
+ACTIONS = {GUIDE, TEST, VODAFONE, OTHER, *MODES, *MANUAL}
 
 
 def menu(*labels: str) -> dict[str, Any]:
     return {"keyboard": [[{"text": label}] for label in labels], "resize_keyboard": True}
 
 
-def instructions(action: str, directory: Path) -> tuple[str, dict[str, Any]]:
+def destination(directory: Path) -> str:
+    try:
+        line = (directory / "sip-forward-to").read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
+        return ""
+    return line if re.fullmatch(r"\+39[0-9]{6,12}", line) else ""
+
+
+def instructions(action: str, line: str) -> tuple[str, dict[str, Any]]:
     if action == GUIDE:
         return (
             "Какой оператор у мобильной SIM, звонки с которой вы хотите передавать секретарю?",
@@ -49,11 +66,7 @@ def instructions(action: str, directory: Path) -> tuple[str, dict[str, Any]]:
             "резюме в Telegram.",
             menu(GUIDE),
         )
-    try:
-        line = (directory / "sip-forward-to").read_text(encoding="ascii").strip()
-    except (OSError, UnicodeError):
-        line = ""
-    if not re.fullmatch(r"\+39[0-9]{6,12}", line):
+    if not line:
         return (
             "Попросите владельца проверить номер линии секретаря. Затем откройте настройку снова.",
             menu(GUIDE),
@@ -67,12 +80,44 @@ def instructions(action: str, directory: Path) -> tuple[str, dict[str, Any]]:
     code, effect = MODES[action]
     return (
         f"{action} · Vodafone Italia\n{effect}\n\n"
-        "Откройте клавиатуру приложения «Телефон». Для каждой команды нажимайте вызов "
-        "с нужной SIM и дождитесь ответа сети. Стоимость зависит от тарифа.\n\n"
-        f"1. Посмотрите текущую настройку и сохраните прежний номер, если он указан:\n*#{code}#\n\n"
-        f"2. Включите переадресацию на секретаря:\n*{code}*{line}#\n\n"
-        f"3. Проверьте, что сеть показывает номер {line}:\n*#{code}#\n\n"
-        f"Отключить этот режим: ##{code}#\nЧтобы вернуть прежнюю переадресацию, "
-        "повторите команду включения с прежним номером.",
-        menu(TEST, GUIDE),
+        f"Проверить  *#{code}#\nВключить  *{code}*{line}#\nОтключить  ##{code}#\n\n"
+        "Сначала проверьте и сохраните прежний номер. Стоимость зависит от тарифа.",
+        menu(f"Я включила · {action}", f"Я отключила · {action}", TEST, VODAFONE),
     )
+
+
+def copy_buttons(mode: str, line: str) -> dict[str, Any]:
+    code = MODES[mode][0]
+    commands = [
+        ("Проверить", f"*#{code}#"),
+        ("Включить", f"*{code}*{line}#"),
+        ("Отключить", f"##{code}#"),
+    ]
+    if code == "67":
+        commands.extend([("Отключить ожидание", "#43#"), ("Вернуть ожидание", "*43#")])
+    return {
+        "inline_keyboard": [
+            [{"text": f"📋 {title}", "copy_text": {"text": command}}] for title, command in commands
+        ]
+    }
+
+
+STATUS = {"manual_on": "✅ Включено", "manual_off": "⚪ Отключено"}
+
+
+def dashboard(
+    db: sqlite3.Connection, scope: tuple[str, ...], change: tuple[str, str] | None = None
+) -> str:
+    key = "forwarding:" + hashlib.sha256("\0".join(scope).encode()).hexdigest()
+    if change:
+        mode, state = change
+        stamp = datetime.now(ZoneInfo("Europe/Rome")).strftime("%d.%m.%Y %H:%M")
+        db.execute(
+            "INSERT OR REPLACE INTO metadata VALUES(?,?)",
+            (key + MODES[mode][0], f"{STATUS[state]} · {stamp}"),
+        )
+    rows = ["Ваши отметки · время Италии"]
+    for label, (code, _) in MODES.items():
+        row = db.execute("SELECT value FROM metadata WHERE key=?", (key + code,)).fetchone()
+        rows.append(f"{label} — {row[0] if row else '▫️ Нет отметки'}")
+    return "\n".join(rows)
