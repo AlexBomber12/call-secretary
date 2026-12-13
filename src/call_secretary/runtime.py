@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 
 from call_secretary.audio import AudioEndpoint, FatalAudioError
-from call_secretary.budget import Deadline, RateCard
+from call_secretary.budget import CallDurationLimit, Deadline, RateCard
 from call_secretary.config import ConfigError, Settings
 from call_secretary.isolated_audio import IsolatedAudio
 from call_secretary.locking import InstanceLock
@@ -81,7 +81,7 @@ async def run_audio_call(
                 monitor = asyncio.create_task(controller.monitor(session))
                 await deadline.run(session.run())
                 status = "ended" if session.transcript_complete else "ended_text_incomplete"
-        except TimeoutError:
+        except CallDurationLimit:
             status = "duration_limit"
         except FatalAudioError as exc:
             status = "audio_error"

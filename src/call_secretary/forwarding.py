@@ -46,7 +46,7 @@ def destination(directory: Path) -> str:
     return line if re.fullmatch(r"\+39[0-9]{6,12}", line) else ""
 
 
-def instructions(action: str, line: str) -> tuple[str, dict[str, Any]]:
+def instructions(action: str, line: str, receipt: str) -> tuple[str, dict[str, Any]]:
     if action == GUIDE:
         return (
             "Какой оператор у мобильной SIM, звонки с которой вы хотите передавать секретарю?",
@@ -82,7 +82,12 @@ def instructions(action: str, line: str) -> tuple[str, dict[str, Any]]:
         f"{action} · Vodafone Italia\n{effect}\n\n"
         f"Проверить  *#{code}#\nВключить  *{code}*{line}#\nОтключить  ##{code}#\n\n"
         "Сначала проверьте и сохраните прежний номер. Стоимость зависит от тарифа.",
-        menu(f"Я включила · {action}", f"Я отключила · {action}", TEST, VODAFONE),
+        menu(
+            f"Я включила · {action} №{receipt}",
+            f"Я отключила · {action} №{receipt}",
+            TEST,
+            VODAFONE,
+        ),
     )
 
 

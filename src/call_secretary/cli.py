@@ -118,6 +118,8 @@ def main(argv: list[str] | None = None) -> int:
             queries = {
                 "routing": "SELECT id,started FROM calls WHERE ended IS NOT NULL AND "
                 "(profile_id IS NULL OR status='recipient_disputed')",
+                "blocked_summaries": "SELECT c.id,c.started FROM calls c JOIN summary_jobs j "
+                "ON c.id=j.call_id WHERE j.state='blocked'",
                 "delivery": "SELECT DISTINCT c.id,c.started FROM calls c JOIN outbox o "
                 "ON c.id=o.call_id WHERE o.state IN ('blocked','waiting_destination')",
                 "budget": "SELECT DISTINCT c.id,c.started FROM calls c JOIN budget_reservations b "

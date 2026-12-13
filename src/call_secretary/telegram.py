@@ -376,6 +376,7 @@ class BotPoller:
     ):
         self.store, self.family, self.api = store, family, api
         self.owner_chat = chat_id(owner_chat, "Enrollment owner chat")
+        self._guides: dict[str, tuple[str, str, str]] = {}
         self._revoke_confirmation: tuple[str, str] | None = None
         self.sip_profile = Router(family).incoming(Incoming(SIP_INGRESS)).profile
 
@@ -459,12 +460,15 @@ class BotPoller:
         if not profile or not self.owner_chat or profile.telegram_chat_id != self.owner_chat:
             return None
         accept = "Получать отчёты"
+        label, _, receipt = text.partition(" №")
+        manual = forwarding.MANUAL.get(label)
         selecting = "users_shared" in msg
         revoke = "Отключить получателя"
         confirming = text.startswith("Подтвердить отключение ")
         if (
             text not in ("/start", accept, revoke)
             and not confirming
+            and not manual
             and text not in forwarding.ACTIONS
             and not selecting
         ):
@@ -493,17 +497,29 @@ class BotPoller:
             ).fetchone()
             if row and row["owner_chat"] != self.owner_chat:
                 return "Подключение сейчас недоступно.", remove
-            if text in forwarding.ACTIONS and (
+            if (manual or text in forwarding.ACTIONS) and (
                 target == self.owner_chat or (row and row["accepted"] and target == row["chat_id"])
             ):
                 line = forwarding.destination(self.store.path.parent)
                 scope_key = (*scope, target, line)
-                if text in forwarding.MANUAL:
+                if manual:
+                    if self._guides.get(target) != (line, manual[0], receipt) or (
+                        "forward_origin" in msg or "forward_date" in msg
+                    ):
+                        return (
+                            "Откройте свежую инструкцию и проверьте номер перед отметкой.",
+                            forwarding.menu(forwarding.VODAFONE),
+                        )
+                    del self._guides[target]
                     return (
-                        forwarding.dashboard(db, scope_key, forwarding.MANUAL[text]),
+                        forwarding.dashboard(db, scope_key, manual),
                         forwarding.menu(*forwarding.MODES, forwarding.TEST),
                     )
-                message, markup = forwarding.instructions(text, line)
+                self._guides.pop(target, None)
+                if text in forwarding.MODES and line:
+                    receipt = secrets.token_hex(4)
+                    self._guides[target] = (line, text, receipt)
+                message, markup = forwarding.instructions(text, line, receipt)
                 if text == forwarding.VODAFONE:
                     message = forwarding.dashboard(db, scope_key) + "\n\n" + message
                 return message, markup
@@ -521,6 +537,7 @@ class BotPoller:
                         "forward_origin" in msg or "forward_date" in msg
                     ):
                         self._revoke_confirmation = None
+                        self._guides.pop(row["chat_id"], None)
                         db.execute(
                             "DELETE FROM sip_report_members WHERE profile_id=?", (profile.id,)
                         )
@@ -623,15 +640,17 @@ class BotPoller:
     async def _private_message(self, target: str, text: str, msg: dict[str, Any]) -> None:
         setup = self._sip_setup(target, text, msg)
         if setup:
+            guide = self._guides.get(target)
             await self._reply(target, setup[0], reply_markup=setup[1])
-            if (
-                text in forwarding.MODES
-                and self.sip_profile
-                and self.owner_chat
-                and self.sip_profile.telegram_chat_id == self.owner_chat
-            ):
-                line = forwarding.destination(self.store.path.parent)
+            if text in forwarding.MODES and guide and guide[1] == text:
+                line = guide[0]
                 if not self._can_check(target, line):
+                    self._guides.pop(target, None)
+                    await self._reply(
+                        target,
+                        "Настройки изменились. Откройте инструкцию заново.",
+                        reply_markup=forwarding.menu(forwarding.GUIDE),
+                    )
                     return
                 await self._reply(
                     target,
@@ -653,8 +672,17 @@ class BotPoller:
 
     async def poll_once(self) -> None:
         with self.store.transaction() as db:
-            row = db.execute("SELECT value FROM metadata WHERE key='telegram_offset'").fetchone()
-        offset = int(row[0]) if row else 0
+            cursor = dict(
+                db.execute(
+                    "SELECT key,value FROM metadata WHERE "
+                    "key IN ('telegram_offset','telegram_seen')"
+                )
+            )
+        previous = int(cursor.get("telegram_offset", "0"))
+        # Telegram may restart numbering after a week without updates. Empty polls
+        # must not extend the cursor lifetime. A legacy cursor has no reliable age.
+        age = time.time() - float(cursor.get("telegram_seen", "0"))
+        offset = previous if 0 <= age < 5 * 86400 else 0
         try:
             updates = await self.api.request(
                 "getUpdates",
@@ -666,6 +694,13 @@ class BotPoller:
         if not isinstance(updates, list):
             raise TelegramError(0)
         health.update(self.store, "telegram", "ready")
+        # On upgrade, the last batch may have been processed but not yet
+        # acknowledged. If its high-water mark is present, skip that entire prefix.
+        if "telegram_seen" not in cursor:
+            for index, item in enumerate(updates):
+                if item.get("update_id") == previous - 1:
+                    updates = updates[index:]
+                    break
         for update in updates:
             uid = update.get("update_id")
             if type(uid) is not int or uid < offset:
@@ -681,7 +716,8 @@ class BotPoller:
                 and type(author.get("id")) is int
                 and author.get("id") == chat["id"]
             )
-            if private and isinstance(text, str):
+            replay = "telegram_seen" not in cursor and uid == previous - 1
+            if private and isinstance(text, str) and not replay:
                 await self._private_message(str(chat["id"]), text, msg)
             offset = uid + 1
             with self.store.transaction() as db:
@@ -689,6 +725,10 @@ class BotPoller:
                     "INSERT INTO metadata VALUES('telegram_offset',?) ON CONFLICT(key) "
                     "DO UPDATE SET value=excluded.value",
                     (str(offset),),
+                )
+                db.execute(
+                    "INSERT OR REPLACE INTO metadata VALUES('telegram_seen',?)",
+                    (str(time.time()),),
                 )
 
 

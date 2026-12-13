@@ -60,6 +60,12 @@ usage is recorded. This is an estimate of the monthly split. To correct previous
 duplicated amounts, reconcile each affected call against its verified total. Existing
 closed calls are not automatically rewritten.
 
+A timeout while connecting to the provider or waiting for the initial session
+acknowledgement triggers the local service message. Only expiry of the overall call
+deadline is reported as a duration limit. The `blocked_summaries` section of `review`
+lists call IDs and local times for jobs blocked before delivery, including a removed
+recipient profile. Check the original profile before any manual recovery.
+
 ## Model selection and billing review
 
 `REALTIME_MODEL` accepts `gpt-realtime-2.1` and `gpt-realtime-2.1-mini`. The defaults for `TRANSCRIPTION_MODEL` and `SUMMARY_MODEL` are `gpt-transcribe` and `gpt-6-luna`. Existing configurations may select `gpt-4o-mini-transcribe` through 2027-02-25 and `gpt-4.1-mini` through 2027-01-13. Application validation rejects the retired values on their published shutdown dates. [Model shutdowns](https://developers.openai.com/api/docs/deprecations)

@@ -41,14 +41,20 @@ def test_private_copy_buttons_and_manual_checklist(tmp_path, family):
                 codes = [r[0]["copy_text"]["text"] for r in buttons]
                 assert codes[:3] == [f"*#{code}#", f"*{code}*{line}#", f"##{code}#"]
                 assert codes[3:] == (["#43#", "*43#"] if code == "67" else [])
+
+            async def mark(mode, index):
+                await visit(mode)
+                label = sent[-2]["reply_markup"]["keyboard"][index][0]["text"]
+                return (await visit(label))["text"]
+
             count = len(sent)
             await bot._private_message("202", "", {"photo": [{"file_id": "ignored"}]})
             assert len(sent) == count
             assert "✅" not in (await visit(forwarding.VODAFONE))["text"]
-            assert "✅" in (await visit("Я включила · Если занято"))["text"]
+            assert "✅" in await mark("Если занято", 0)
             assert "✅" not in (await visit(forwarding.VODAFONE, "101"))["text"]
-            assert (await visit("Я включила · Если вне сети"))["text"].count("✅") == 2
-            assert (await visit("Я отключила · Если занято"))["text"].count("✅") == 1
+            assert (await mark("Если вне сети", 0)).count("✅") == 2
+            assert (await mark("Если занято", 1)).count("✅") == 1
             path.write_text("+390000000001")
             assert "✅" not in (await visit(forwarding.VODAFONE))["text"]
 
