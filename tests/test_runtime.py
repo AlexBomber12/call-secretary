@@ -7,6 +7,7 @@ from test_voice import Endpoint
 
 from call_secretary import runtime
 from call_secretary.audio import FatalAudioError
+from call_secretary.budget import CallDurationLimit
 from call_secretary.config import ConfigError
 from call_secretary.storage import Store
 from call_secretary.voice import VoiceError
@@ -66,7 +67,7 @@ def test_runtime_persists_final_state_and_keeps_unknown_cost(
         async def run(self):
             await asyncio.sleep(0.001)
             if outcome == "timeout":
-                raise TimeoutError
+                raise CallDurationLimit
             if outcome in {"provider", "provider_billed"}:
                 raise VoiceError("synthetic provider failure")
 

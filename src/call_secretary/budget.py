@@ -397,6 +397,10 @@ class RateCard:
         )
 
 
+class CallDurationLimit(TimeoutError):
+    """The overall call limit expired, independent of provider timeouts."""
+
+
 @dataclass
 class Deadline:
     seconds: float
@@ -408,5 +412,11 @@ class Deadline:
     async def run(self, operation: Awaitable[T]) -> T:
         if not math.isfinite(self.seconds) or self.seconds <= 0:
             raise BudgetError("Invalid call deadline")
-        async with asyncio.timeout(self.remaining()):
-            return await operation
+        timer = asyncio.timeout(self.remaining())
+        try:
+            async with timer:
+                return await operation
+        except TimeoutError as exc:
+            if timer.expired():
+                raise CallDurationLimit from exc
+            raise

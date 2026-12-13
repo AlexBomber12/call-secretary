@@ -18,7 +18,9 @@ Reports for new calls go to the owner until another recipient accepts.
 The owner and confirmed recipient can open **Настроить переадресацию**. Select the mobile
 SIM operator and the forwarding condition. Use a 📋 button to copy a command, paste it into the phone keypad and call
 from the forwarding SIM. After the carrier confirms the change, tap **Я включила** or
-**Я отключила** for that condition. Each private chat has its own checklist with the time
+**Я отключила** for that condition. The numbered confirmation buttons are single-use and tied to the latest instruction,
+its destination number, mode and private chat. Reopen the mode after a restart or
+a destination change. Each private chat has its own checklist with the time
 of the last manual update in Italy. Use **📋 Проверить** to query the carrier directly. For Vodafone Italia, the guide includes the current-setting query, activation,
 per-condition cancellation and a test call. For other carriers it displays the destination.
 The reports service reads the destination from the private ASCII file `sip-forward-to` in

@@ -36,6 +36,7 @@ def test_review_lists_local_ids_without_messages_or_contacts(command, settings, 
         "routing": [cid],
         "budget": [cid],
         "delivery": [cid],
+        "blocked_summaries": [],
     }
 
 

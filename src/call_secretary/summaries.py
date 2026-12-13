@@ -161,12 +161,29 @@ def clip_text(value: str, limit: int) -> str:
     return encoded[: (limit - 1) * 2].decode("utf-16-le", errors="ignore") + "…"
 
 
+def caller_excerpt(words: str, limit: int) -> str:
+    """Keep initial context and prioritize the most recent caller corrections."""
+    if len(words) <= limit:
+        return words
+    gap = "\n[… пропуск …]\n"
+    head = limit // 3
+    tail = limit - head - len(gap)
+    return words[:head] + gap + words[-tail:]
+
+
 def report_message(summary: dict[str, Any], status: str) -> str:
     labels = LABELS
     if "summary_unavailable_original_text" in summary["uncertainties"]:
         return labels["original"]
     if summary.get("narrative"):
-        return clip_text(str(summary["narrative"]), 2000)
+        narrative = clip_text(str(summary["narrative"]), 2000)
+        parts = [narrative]
+        step = summary.get("next_step")
+        if step and step.casefold().rstrip(".!?") not in narrative.casefold():
+            parts.append("Дальше: " + clip_text(step, 360))
+        if summary["urgency"] == "urgent" and not re.search(r"\bсрочн", narrative, re.I):
+            parts.append(labels["urgent"])
+        return " ".join(parts)
     parts = [
         template.format(clip_text(str(summary[key]), 260).rstrip("."))
         for key, template in zip(
@@ -197,6 +214,12 @@ def render(
         "",
         message,
     ]
+    if summary.get("language"):
+        language = str(summary["language"])
+        languages = {"it": "итальянский", "ru": "русский", "en": "английский"}
+        lines.insert(
+            3, "Язык разговора: " + languages.get(language.casefold(), clip_text(language, 64))
+        )
     if summary["callback"]:
         lines.append(f"{labels['callback']}: {clip_text(str(summary['callback']), 240)}")
     if (
@@ -250,11 +273,13 @@ class OpenAISummary:
         instructions = (
             "Напиши связное резюме на русском языке, даже если разговор шёл на другом языке. "
             "Переводи содержание полей narrative, purpose, next_step и uncertainties "
-            "на русский независимо от языка разговора. Поле language указывает язык звонка. "
+            "на русский независимо от языка разговора. "
+            "Поле language указывает язык звонка по-русски. "
             "Исходное написание имён и названий сохраняется внутри русских предложений. "
             "Одно простое сообщение передай одним предложением. Для сложного запроса обычно "
             "хватает двух-трёх коротких предложений. Начни с просьбы или новости, "
             "добавь только существенные детали, срочность и ожидаемое действие. "
+            "Учитывай поправки после маркера пропуска в сокращённом тексте. "
             "Передавай последнее подтверждённое значение исправленной даты, времени или "
             "другой детали. Упоминай прежнее значение, только если это важно для адресата. "
             "Записывай однозначное время в 24-часовом формате, например 16:30. "
@@ -390,18 +415,18 @@ class SummaryWorker:
                 and any(r["role"] == "caller" for r in transcript)
             ):
                 if transcript_truncated:
-                    # Keep the request bounded; explicit marker survives into the report.
-                    payload = {
-                        "call_status": str(call["status"])[:100],
-                        "transcript_truncated": True,
-                        "caller_text": " ".join(
-                            r["text"] for r in transcript if r["role"] == "caller"
-                        )[:10000],
-                    }
-                    while len(json.dumps(payload, ensure_ascii=False).encode("utf-8")) > 48000:
-                        payload["caller_text"] = payload["caller_text"][
-                            : len(payload["caller_text"]) // 2
-                        ]
+                    # Retain late corrections even when JSON escaping forces another cut.
+                    words = "\n".join(r["text"] for r in transcript if r["role"] == "caller")
+                    limit = 10000
+                    while True:
+                        payload = {
+                            "call_status": str(call["status"])[:100],
+                            "transcript_truncated": True,
+                            "caller_text": caller_excerpt(words, limit),
+                        }
+                        if len(json.dumps(payload, ensure_ascii=False).encode("utf-8")) <= 48000:
+                            break
+                        limit //= 2
                 try:
                     self.rates.assert_current()
                     if not self.ledger.reserve_summary_attempt(

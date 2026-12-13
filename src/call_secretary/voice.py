@@ -315,6 +315,21 @@ class Realtime:
             raise VoiceError("Tool arguments must be an object")
         return await self.hooks.tool(str(item["name"]), arguments)
 
+    async def _apply_instructions(self, reply: ToolReply) -> None:
+        if reply.instructions is not None:
+            self.prompt = reply.instructions
+            self.tools = reply.tools or []
+            await self.send(
+                {
+                    "type": "session.update",
+                    "session": {
+                        "type": "realtime",
+                        "instructions": self.prompt,
+                        "tools": self.tools,
+                    },
+                }
+            )
+
     async def handle(self, event: dict[str, Any]) -> None:
         kind = event.get("type")
         if self.disconnected and kind not in {
@@ -426,6 +441,7 @@ class Realtime:
             text = event.get("transcript", "")
             if not isinstance(text, str) or len(text) > 16000:
                 raise VoiceError("Transcript exceeds text limit")
+            text = text.strip()
             if text:
                 await self.hooks.text(
                     iid,
@@ -435,7 +451,10 @@ class Realtime:
                     self.item_times.get(iid, time.time()),
                 )
             if kind == TRANSCRIPTION_DONE:
-                self.transcribed_items.add(iid)
+                if text:
+                    self.transcribed_items.add(iid)
+                else:
+                    self.failed_transcriptions.add(iid)
             else:
                 self.pending_assistant_transcripts.discard(iid)
             self._transcription_changed.set()
@@ -458,20 +477,14 @@ class Realtime:
             )
             try:
                 holds: dict[int, ToolReply] = {}
-                if status == "completed" or hit_token_limit:
-                    # Interruptions discard actions, never a recipient safety hold.
-                    # Record the delivery hold before billing or a finish tool can end the call.
-                    for index, item in enumerate(output):
-                        if (
-                            item.get("type") == "function_call"
-                            and item.get("name") == REPORT_RECIPIENT_CONFLICT
-                        ):
-                            if hit_token_limit:
-                                # The tool name is enough to withhold delivery. Its
-                                # arguments may have been cut off by the token limit.
-                                holds[index] = await self.hooks.tool(REPORT_RECIPIENT_CONFLICT, {})
-                            else:
-                                holds[index] = await self._call_tool(item)
+                # A conflict only withholds delivery. Preserve it even if the response
+                # was cancelled, its arguments were truncated, or accounting fails.
+                for index, item in enumerate(output):
+                    if (
+                        item.get("type") == "function_call"
+                        and item.get("name") == REPORT_RECIPIENT_CONFLICT
+                    ):
+                        holds[index] = await self.hooks.tool(REPORT_RECIPIENT_CONFLICT, {})
                 usage = response.get("usage")
                 if not isinstance(usage, dict):
                     raise VoiceError(
@@ -508,6 +521,8 @@ class Realtime:
                     reason=_provider_reason(reason, fallback="provider_response_failed"),
                 )
             if status == "cancelled":
+                for hold in holds.values():
+                    await self._apply_instructions(hold)
                 if self.user_pending:
                     await self.request_response()
                 return
@@ -532,19 +547,7 @@ class Realtime:
                         },
                     }
                 )
-                if reply.instructions is not None:
-                    self.prompt = reply.instructions
-                    self.tools = reply.tools or []
-                    await self.send(
-                        {
-                            "type": "session.update",
-                            "session": {
-                                "type": "realtime",
-                                "instructions": self.prompt,
-                                "tools": self.tools,
-                            },
-                        }
-                    )
+                await self._apply_instructions(reply)
                 if reply.finish:
                     self._finish_task = asyncio.create_task(self._finish_after_playback())
                     return
