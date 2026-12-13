@@ -370,6 +370,7 @@ class BotPoller:
     ):
         self.store, self.family, self.api = store, family, api
         self.owner_chat = chat_id(owner_chat, "Enrollment owner chat")
+        self._revoke_confirmation: tuple[str, str] | None = None
         self.sip_profile = Router(family).incoming(Incoming(SIP_INGRESS)).profile
 
     async def _reply(self, target: str, text: str, **options: Any) -> None:
@@ -453,7 +454,14 @@ class BotPoller:
             return None
         accept = "Получать отчёты"
         selecting = "users_shared" in msg
-        if text not in ("/start", accept) and text not in forwarding.ACTIONS and not selecting:
+        revoke = "Отключить получателя"
+        confirming = text.startswith("Подтвердить отключение ")
+        if (
+            text not in ("/start", accept, revoke)
+            and not confirming
+            and text not in forwarding.ACTIONS
+            and not selecting
+        ):
             return None
         remove = {"remove_keyboard": True}
         request_id = 73101
@@ -485,9 +493,41 @@ class BotPoller:
                 return forwarding.instructions(text, self.store.path.parent)
             if target == self.owner_chat:
                 if row and row["accepted"]:
+                    if text == revoke:
+                        confirmation = "Подтвердить отключение " + secrets.token_hex(4)
+                        self._revoke_confirmation = (row["chat_id"], confirmation)
+                        return (
+                            "Новые отчёты будут приходить вам. Неотправленные отчёты "
+                            "получателя будут заблокированы. Уже начатую отправку отменить нельзя.",
+                            forwarding.menu(confirmation, "/start"),
+                        )
+                    if self._revoke_confirmation == (row["chat_id"], text) and not (
+                        "forward_origin" in msg or "forward_date" in msg
+                    ):
+                        self._revoke_confirmation = None
+                        db.execute(
+                            "DELETE FROM sip_report_members WHERE profile_id=?", (profile.id,)
+                        )
+                        pins = (
+                            "SELECT call_id FROM sip_call_chats "
+                            "WHERE profile_id=? AND owner_chat=? AND chat_id=?"
+                        )
+                        params = (*scope, row["chat_id"])
+                        db.execute(
+                            "INSERT OR IGNORE INTO metadata(key,value) "
+                            f"SELECT 'delivery_revoked:' || call_id,'1' FROM ({pins})",
+                            params,
+                        )
+                        db.execute(
+                            "UPDATE outbox SET state='blocked',lease_token=NULL,lease_until=0 "
+                            f"WHERE state!='complete' AND call_id IN ({pins})",
+                            params,
+                        )
+                        return "Получатель отключён. Новые отчёты приходят вам.", keyboard(selector)
+                    self._revoke_confirmation = None
                     return (
                         "Получатель подключён. Отчёты о новых звонках приходят в его личный чат.",
-                        forwarding.menu(forwarding.GUIDE),
+                        forwarding.menu(forwarding.GUIDE, revoke),
                     )
                 if selecting:
                     shared = msg["users_shared"]

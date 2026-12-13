@@ -26,7 +26,7 @@ from call_secretary.voice import Realtime, ToolReply
 @pytest.mark.parametrize(
     "tool", ["select_recipient", "finish_call", "report_recipient_conflict", None]
 )
-def test_completed_but_interrupted_response_cannot_execute_stale_tools(rates, tool):
+def test_completed_but_interrupted_response_preserves_only_the_delivery_hold(rates, tool):
     class Track(Hooks):
         def __init__(self):
             super().__init__()
@@ -56,12 +56,15 @@ def test_completed_but_interrupted_response_cannot_execute_stale_tools(rates, to
                 },
             }
         )
-        assert not hooks.executed
+        conflict = tool == "report_recipient_conflict"
+        assert hooks.executed == ([tool] if conflict else [])
         assert len(hooks.usages) == 1
         assert voice.responses == 2
         assert voice._finish_task is None
         replies = [e for e in voice.socket.sent if e["type"] == "conversation.item.create"]
-        if tool:
+        if conflict:
+            assert [r["item"]["output"] for r in replies] == ["old decision"]
+        elif tool:
             assert len(replies) == 1
             assert (
                 json.loads(replies[0]["item"]["output"])["error"] == "interrupted_response_ignored"

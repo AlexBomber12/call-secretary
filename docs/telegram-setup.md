@@ -10,6 +10,10 @@ Give the recipient the bot’s username. They open it, tap **Start**, then **П�
 The owner receives reports for calls that started before confirmation. Only the selected
 recipient receives reports for calls that start afterwards. Opening the bot again shows
 the current status. The owner can correct the selection until the recipient confirms.
+After confirmation the owner can use `/start`, **Отключить получателя** and the one-time
+confirmation button to revoke the recipient. This blocks outstanding reports pinned to
+that recipient, including active calls. A send already in flight may still complete.
+Reports for new calls go to the owner until another recipient accepts.
 
 The owner and confirmed recipient can open **Настроить переадресацию**. Select the mobile
 SIM operator and the forwarding condition. The user dials each displayed command on the

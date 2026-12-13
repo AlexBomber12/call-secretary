@@ -138,8 +138,12 @@ class Ledger:
                 (cid, month, wanted),
             )
 
-    def consume(self, cid: str, event_id: str, amount: Decimal) -> bool:
+    def consume(
+        self, cid: str, event_id: str, amount: Decimal, *, now: datetime | None = None
+    ) -> bool:
         cost = units(amount)
+        instant = now or datetime.now(UTC)
+        month = self.month(instant)
         with self.store.transaction() as db:
             rows = db.execute(
                 "SELECT * FROM budget_reservations WHERE call_id=?", (cid,)
@@ -148,13 +152,16 @@ class Ledger:
                 raise BudgetError("Paid usage has no open reservation")
             inserted = db.execute(
                 "INSERT OR IGNORE INTO usage_events VALUES(?,?,?,?)",
-                (event_id, cid, cost, time.time()),
+                (event_id, cid, cost, instant.timestamp()),
             ).rowcount
             if inserted:
-                db.execute(
-                    "UPDATE budget_reservations SET consumed=consumed+? WHERE call_id=?",
-                    (cost, cid),
+                updated = db.execute(
+                    "UPDATE budget_reservations SET consumed=consumed+? "
+                    "WHERE call_id=? AND month=?",
+                    (cost, cid, month),
                 )
+                if not updated.rowcount:
+                    raise BudgetError("No reservation for this usage month")
             # Persist an unexpectedly high bill even when it exceeds its reservation.
             over = db.execute(
                 "SELECT 1 FROM budget_reservations WHERE call_id=? AND consumed>reserved", (cid,)
@@ -171,9 +178,13 @@ class Ledger:
         """Explicit operator reconciliation against provider billing, not an automatic reset."""
         amount = units(amount_eur)
         with self.store.transaction() as db:
-            if not db.execute(
-                "SELECT 1 FROM budget_reservations WHERE call_id=?", (cid,)
-            ).fetchone():
+            weights = {
+                row["month"]: 0
+                for row in db.execute(
+                    "SELECT month FROM budget_reservations WHERE call_id=? ORDER BY month", (cid,)
+                )
+            }
+            if not weights:
                 raise BudgetError("Unknown budget reservation")
             unfinished = db.execute(
                 "SELECT 1 FROM calls WHERE id=? AND ended IS NULL UNION ALL "
@@ -184,9 +195,28 @@ class Ledger:
                 raise BudgetError(
                     "Wait for the call and summary work to finish before reconciliation"
                 )
-            db.execute(
-                "UPDATE budget_reservations SET consumed=?,closed=1 WHERE call_id=?", (amount, cid)
-            )
+            # Rebuild from immutable events, including calls written by older versions
+            # that copied a charge to every reserved month. Never multiply a verified total.
+            first = next(iter(weights))
+            for event in db.execute(
+                "SELECT created,amount FROM usage_events WHERE call_id=?", (cid,)
+            ):
+                month = self.month(datetime.fromtimestamp(event["created"], UTC))
+                weights[month if month in weights else first] += event["amount"]
+            total = sum(weights.values())
+            if not total:
+                weights[first] = total = 1
+            # Cumulative integer rounding preserves the exact micro-euro total.
+            cumulative = allocated = 0
+            for month, weight in weights.items():
+                cumulative += weight
+                target = amount * cumulative // total
+                db.execute(
+                    "UPDATE budget_reservations SET consumed=?,closed=1 "
+                    "WHERE call_id=? AND month=?",
+                    (target - allocated, cid, month),
+                )
+                allocated = target
 
     def status(self, *, now: datetime | None = None) -> dict[str, Any]:
         month = self.month(now or datetime.now(UTC))
