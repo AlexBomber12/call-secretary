@@ -157,7 +157,7 @@ def recognize(text: str, mode: str, line: str) -> str | None:
     if detected != [MODES[mode][0]]:
         return None
     disabled = re.search(r"\b(disabled|отключ\w*|выключ\w*|disattivat\w*|disabilitat\w*)\b", voice)
-    enabled = re.search(r"\b(enabled|включ\w*|активна|attiv[oa]|abilitat[oa])\b", voice)
+    enabled = re.search(r"\b(enabled|включ\w*|активна|attiv(?:at)?[oa]|abilitat[oa])\b", voice)
     numbers = re.findall(r"\+?\d(?:[ ().-]*\d){5,}", voice)
     if disabled and not enabled and not numbers:
         return "off"
