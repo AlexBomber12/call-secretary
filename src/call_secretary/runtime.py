@@ -8,7 +8,7 @@ from call_secretary.budget import Deadline, RateCard
 from call_secretary.config import ConfigError, Settings
 from call_secretary.isolated_audio import IsolatedAudio
 from call_secretary.locking import InstanceLock
-from call_secretary.routing import Incoming
+from call_secretary.routing import SIP_INGRESS, Incoming
 from call_secretary.storage import Store
 from call_secretary.voice import Realtime, VoiceError, connect_api
 
@@ -25,15 +25,24 @@ async def run_audio_call(
 ) -> str:
     from call_secretary.calls import CallController
 
-    settings.validate_live()
-    rates = RateCard.load(settings.env)
     if not any(p.enabled for p in settings.family.profiles):
         raise ConfigError("Enable a profile before microphone testing")
+    sip_line = incoming.ingress_id == SIP_INGRESS
+    if not sip_line:
+        settings.validate_live()
     with (
         Store(settings.state_dir, mode="live") as store,
         InstanceLock(store.path.parent / "runtime.lock"),
     ):
-        store.recover_calls()
+        store.recover_calls(ingress_id=SIP_INGRESS if sip_line else None)
+        if sip_line:
+            try:
+                settings.validate_live()
+            except ConfigError:
+                # The gateway already answered. Pin the destination even for a local refusal.
+                CallController(store, settings.family, incoming).finish("voice_unavailable")
+                raise
+        rates = RateCard.load(settings.env)
         controller = CallController(
             store,
             settings.family,

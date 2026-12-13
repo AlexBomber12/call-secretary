@@ -458,9 +458,8 @@ class Realtime:
             )
             try:
                 holds: dict[int, ToolReply] = {}
-                if (
-                    status == "completed" or hit_token_limit
-                ) and rid not in self.discarded_responses:
+                if status == "completed" or hit_token_limit:
+                    # Interruptions discard actions, never a recipient safety hold.
                     # Record the delivery hold before billing or a finish tool can end the call.
                     for index, item in enumerate(output):
                         if (
@@ -508,30 +507,21 @@ class Realtime:
                     "Voice response failed",
                     reason=_provider_reason(reason, fallback="provider_response_failed"),
                 )
-            if status == "cancelled" or rid in self.discarded_responses:
-                if status == "completed":
-                    for item in output:
-                        if item.get("type") == "function_call":
-                            await self.send(
-                                {
-                                    "type": "conversation.item.create",
-                                    "item": {
-                                        "type": "function_call_output",
-                                        "call_id": item["call_id"],
-                                        "output": json.dumps(
-                                            {"error": "interrupted_response_ignored"}
-                                        ),
-                                    },
-                                }
-                            )
+            if status == "cancelled":
                 if self.user_pending:
                     await self.request_response()
                 return
+            discarded = rid in self.discarded_responses
             called = False
             for index, item in enumerate(output):
                 if item.get("type") != "function_call":
                     continue
-                reply = holds[index] if index in holds else await self._call_tool(item)
+                if index in holds:
+                    reply = holds[index]
+                elif discarded:
+                    reply = ToolReply(json.dumps({"error": "interrupted_response_ignored"}))
+                else:
+                    reply = await self._call_tool(item)
                 await self.send(
                     {
                         "type": "conversation.item.create",
@@ -558,7 +548,7 @@ class Realtime:
                 if reply.finish:
                     self._finish_task = asyncio.create_task(self._finish_after_playback())
                     return
-                called = True
+                called = not discarded
             if called or self.user_pending:
                 await self.request_response()
 
