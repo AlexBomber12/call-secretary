@@ -36,7 +36,14 @@ services:
     <<: *agent
     pull_policy: never
     command: [worker]
+    volumes:
+      - /etc/call-secretary/sip-family.yaml:/config/family.yaml:ro
+      - /etc/call-secretary/secretary.env:/config/secretary.env:ro
+      - /var/lib/call-secretary:/var/lib/call-secretary
+      - /var/lib/call-secretary-sip/out:/run/secretary-out
   gateway:
+    environment:
+      ENABLE_OUTBOUND: "${ENABLE_OUTBOUND:-0}"
     build:
       context: ./sip
       dockerfile: gateway.Dockerfile
@@ -53,6 +60,7 @@ services:
       core: 0
     dns: [1.1.1.1]
     volumes:
+      - /var/lib/call-secretary-sip/out:/run/secretary-out
       - /etc/call-secretary/sip/vodafone.json:/run/secrets/vodafone.json:ro
       - /var/lib/call-secretary-sip/media:/run/call-secretary-media:ro
     tmpfs:

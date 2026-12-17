@@ -67,7 +67,7 @@ async def run_audio_call(
                     endpoint,
                     controller,
                     rates,
-                    controller.router.instructions(controller.profile),
+                    controller.prompt or controller.router.instructions(controller.profile),
                     controller.router.tools(controller.profile),
                     settings.env["REALTIME_VOICE"],
                 )

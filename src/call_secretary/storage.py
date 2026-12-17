@@ -214,6 +214,7 @@ class Store:
         now: float | None = None,
         single_active: bool = False,
         sip_profile: Profile | None = None,
+        task: str | None = None,
     ) -> str:
         cid = str(uuid.uuid4())
         with self.transaction() as db:
@@ -230,7 +231,18 @@ class Store:
                     time.time() if now is None else now,
                 ),
             )
-            if sip_profile is not None:
+            if sip_profile is not None and task:
+                db.execute(
+                    "INSERT INTO sip_call_chats VALUES(?,?,?,?)",
+                    (
+                        cid,
+                        sip_profile.id,
+                        sip_profile.telegram_chat_id,
+                        sip_profile.telegram_chat_id,
+                    ),
+                )
+                db.execute("INSERT INTO metadata VALUES(?,?)", ("outbound:" + cid, task))
+            elif sip_profile is not None:
                 db.execute(
                     "INSERT INTO sip_call_chats SELECT ?,profile_id,owner_chat,chat_id "
                     "FROM sip_report_members WHERE profile_id=? AND owner_chat=? AND accepted=1",

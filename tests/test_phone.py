@@ -960,7 +960,7 @@ def test_invalid_paid_policy_does_not_disable_free_error_reports_or_enrollment(
         return value
 
     async def workers(
-        store, family, api, summary, *, operator_chat, owner_chat, billing_reviewed_on
+        store, family, api, summary, *, operator_chat, owner_chat, billing_reviewed_on, settings
     ):
         assert summary.provider is None and summary.rates is None
         enrollment = Enrollment(store, family)

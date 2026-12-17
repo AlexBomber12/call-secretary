@@ -16,8 +16,9 @@ import httpx
 
 from call_secretary import forwarding, health
 from call_secretary.budget import billing_status
-from call_secretary.config import ConfigError, Family, chat_id
+from call_secretary.config import ConfigError, Family, Settings, chat_id
 from call_secretary.http_io import json_body
+from call_secretary.outbound import Orders
 from call_secretary.routing import SIP_INGRESS, Incoming, Router
 from call_secretary.storage import OPERATOR_ALERT_PROFILE, Store
 
@@ -71,6 +72,7 @@ class TelegramClient:
 
     async def request(self, method: str, payload: dict[str, Any]) -> Any:
         if method not in {
+            "getFile",
             "getMe",
             "getUpdates",
             "sendMessage",
@@ -96,6 +98,33 @@ class TelegramClient:
             return body.get("result")
         except (httpx.HTTPError, ValueError, TypeError, TimeoutError):
             raise TelegramError(0) from None
+
+    async def dictation(self, voice: dict[str, Any], url: str) -> str:
+        if not 0 < voice["duration"] <= 90 or voice.get("file_size", 0) > 3000000:
+            raise ValueError
+        async with asyncio.timeout(45):
+            file = await self.request("getFile", {"file_id": voice["file_id"]})
+            path = file["file_path"]
+            if not re.fullmatch(r"voice/[a-zA-Z0-9_-]+[.](?:oga|ogg)", path):
+                raise ValueError
+            audio = bytearray()
+            async with self._http.stream(
+                "GET", f"https://api.telegram.org/file/bot{self._token}/{path}"
+            ) as r:
+                r.raise_for_status()
+                async for chunk in r.aiter_bytes(8192):
+                    if len(audio) + len(chunk) > 3000000:
+                        raise ValueError
+                    audio.extend(chunk)
+            async with self._http.stream(
+                "POST",
+                url,
+                files={"file": ("voice.ogg", bytes(audio), "audio/ogg")},
+                data={"model": "whisper-1"},
+            ) as r:
+                r.raise_for_status()
+                body = await json_body(r, 16384)
+                return str(body["text"]).strip()
 
 
 class Enrollment:
@@ -372,13 +401,30 @@ class DeliveryWorker:
 
 class BotPoller:
     def __init__(
-        self, store: Store, family: Family, api: TelegramAPI, *, owner_chat: str | None = None
+        self,
+        store: Store,
+        family: Family,
+        api: TelegramAPI,
+        *,
+        owner_chat: str | None = None,
+        settings: Settings | None = None,
     ):
         self.store, self.family, self.api = store, family, api
         self.owner_chat = chat_id(owner_chat, "Enrollment owner chat")
         self._guides: dict[str, tuple[str, str, str]] = {}
         self._revoke_confirmation: tuple[str, str] | None = None
         self.sip_profile = Router(family).incoming(Incoming(SIP_INGRESS)).profile
+        self.orders = (
+            Orders(settings)
+            if (
+                settings
+                and settings.env.get("OUTBOUND_CONTACTS")
+                and self.sip_profile
+                and self.owner_chat
+                and self.sip_profile.telegram_chat_id == self.owner_chat
+            )
+            else None
+        )
 
     async def _reply(self, target: str, text: str, **options: Any) -> None:
         try:
@@ -638,6 +684,11 @@ class BotPoller:
         )
 
     async def _private_message(self, target: str, text: str, msg: dict[str, Any]) -> None:
+        if self.orders and target == self.owner_chat:
+            result = await self.orders.handle(text, msg, self.api)
+            if result:
+                await self._reply(target, result)
+                return
         setup = self._sip_setup(target, text, msg)
         if setup:
             guide = self._guides.get(target)
@@ -768,8 +819,9 @@ async def run_workers(
     operator_chat: str | None = None,
     owner_chat: str | None = None,
     billing_reviewed_on: str | None = None,
+    settings: Settings | None = None,
 ) -> None:
-    poller = BotPoller(store, family, api, owner_chat=owner_chat)
+    poller = BotPoller(store, family, api, owner_chat=owner_chat, settings=settings)
     backoff = 2
     while True:
         try:
@@ -815,6 +867,8 @@ async def run_workers(
                 await asyncio.sleep(max(2, exc.retry_after))
 
     async with asyncio.TaskGroup() as group:
+        if poller.orders:
+            poller.orders.spawn = group.create_task
         group.create_task(summaries())
         group.create_task(deliveries())
         group.create_task(updates())

@@ -54,6 +54,18 @@ rewrite_contact=yes
 rtp_symmetric=yes
 allow_transfer=no
 
+[secretary-out]
+type=endpoint
+transport=udp
+outbound_auth=provider-auth
+outbound_proxy=sip:voip1.fixed.vodafone.it\;lr
+from_user=$line
+from_domain=$realm
+disallow=all
+allow=alaw,ulaw
+direct_media=no
+allow_transfer=no
+
 [provider-source]
 type=identify
 endpoint=provider
@@ -71,12 +83,26 @@ exten => secretary,1,Set(TIMEOUT(absolute)=600)
  same => n,AudioSocket(${MEDIA_ID},127.0.0.1:9092)
  same => n,Hangup()
  same => n(busy),Busy(1)
+
+[secretary-dial]
+exten => _+X.,1,Set(TIMEOUT(absolute)=600)
+ same => n,GotoIf($["${TRYLOCK(secretary_line)}"!="1"]?busy)
+ same => n,Dial(PJSIP/secretary-out/sip:${EXTEN}@ims.vodafone.it,30,i)
+ same => n(busy),Hangup()
+
+[secretary-connected]
+exten => s,1,Set(TIMEOUT(absolute)=600)
+ same => n,AudioSocket(${MEDIA_ID},127.0.0.1:9093)
+ same => n,Hangup()
 EOF
 
 cat >modules.conf <<'EOF'
 [modules]
 autoload=no
 load=pbx_config.so
+load=pbx_spool.so
+load=bridge_simple.so
+load=app_dial.so
 load=res_pjproject.so
 load=res_sorcery_config.so
 load=res_sorcery_memory.so
@@ -110,5 +136,10 @@ printf '[general]\nenable=no\n' >cdr.conf
 printf '[general]\nenable=no\n' >cel.conf
 printf '[logfiles]\n' >logger.conf
 socat TCP4-LISTEN:9092,bind=127.0.0.1,reuseaddr,fork UNIX-CONNECT:/run/call-secretary-media/agent.sock &
+if [ "${ENABLE_OUTBOUND:-0}" = 1 ]; then
+    mkdir -p /var/spool/asterisk/outgoing
+    socat TCP4-LISTEN:9093,bind=127.0.0.1,reuseaddr,fork UNIX-CONNECT:/run/secretary-out/media.sock &
+    (umask 007; exec socat UNIX-LISTEN:/run/secretary-out/dial.sock,unlink-early,fork,mode=0660 EXEC:"/bin/sh /opt/dial.sh") &
+fi
 exec asterisk -f -q
 
