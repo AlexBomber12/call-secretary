@@ -177,7 +177,7 @@ def test_cli_worker_always_closes_its_client(command, settings, monkeypatch, off
             self.closed = True
 
     async def work(
-        store, family, client, worker, *, operator_chat, owner_chat, billing_reviewed_on
+        store, family, client, worker, *, operator_chat, owner_chat, billing_reviewed_on, settings
     ):
         assert bool(worker.provider) is not offline
         assert (billing_reviewed_on is None) == offline

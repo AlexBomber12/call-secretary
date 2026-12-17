@@ -228,6 +228,7 @@ def main(argv: list[str] | None = None) -> int:
                             ),
                             operator_chat=operator_chat,
                             owner_chat=owner_chat,
+                            settings=None if args.offline_summaries else settings,
                             billing_reviewed_on=None
                             if args.offline_summaries
                             else settings.env.get("BILLING_REVIEWED_ON", ""),

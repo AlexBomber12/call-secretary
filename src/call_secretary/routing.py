@@ -16,6 +16,7 @@ class Incoming:
     ingress_id: str
     caller_number: str | None = None
     original_called_number: str | None = None
+    task: str | None = None
 
 
 @dataclass(frozen=True)
